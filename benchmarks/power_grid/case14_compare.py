@@ -10,6 +10,7 @@ LINE_COUNT = 20
 STEPS_PER_HOUR = 12
 STEPS_PER_DAY = 24 * STEPS_PER_HOUR
 INTERVALS = 24
+DELAY_HOURS = (1, 2, 3)
 SEED = 7
 SCENARIO = 0
 
@@ -99,7 +100,7 @@ def _horizons(primary, stressed, step_minutes):
     return rows
 
 
-def assess_request(line_id, mode, hour=None):
+def assess_request(line_id, mode, hour=None, *, on_stage=None):
     """Provide pre-decision evidence and the complete forecast for archival.
 
     Only measurements available at the cutoff enter either policy. Each mode uses the
@@ -112,7 +113,11 @@ def assess_request(line_id, mode, hour=None):
         cutoff = initial['timestamp']
         if mode == 'timestral':
             records = []
-            assessed = forecast.assess(world, forecast.Timestral(), line_id, INTERVALS, record=records.append)
+            if on_stage is not None:
+                on_stage("forecast")
+            assessed = forecast.assess(world, forecast.Timestral(), line_id, INTERVALS,
+                                       record=records.append,
+                                       on_forecast=(lambda: on_stage("outage")) if on_stage is not None else None)
             views = assessed['views']
             primary, stressed = views['median'], views['stressed']
             verdict = assessed['verdict']
@@ -140,6 +145,39 @@ def assess_request(line_id, mode, hour=None):
     }
     return evidence, {'seed': SEED, 'scenario': SCENARIO, 'start': world.start, 'initial': initial,
                       'forecasts': [record], 'outage_views': views}
+
+
+def assess_delayed_outage(line_id, hour, delay_hours, *, on_forecast=None):
+    """Keep the line in service until the later start, using history through the original cutoff."""
+    hour = maintenance_hour(line_id, hour)
+    if type(delay_hours) is not int or delay_hours not in DELAY_HOURS:
+        raise ValueError('Choose a delay of one, two or three hours.')
+    delay_steps = delay_hours * STEPS_PER_HOUR
+    with closing(_world(line_id, hour)) as world:
+        history = world.history()
+        look = forecast.outlook(history, forecast.Timestral(), INTERVALS + delay_steps)
+        if on_forecast is not None:
+            on_forecast(look["model"])
+        results = {
+            name: world.assess_outage(line_id, loads, generation, delay_steps=delay_steps)
+            for name, (loads, generation) in forecast.views(history, look).items()
+            if name in ('median', 'stressed')
+        }
+    median, stressed = results['median'], results['stressed']
+    return {
+        'hour': (hour + delay_hours) % 24, 'verdict': forecast.verdict(results),
+        'peak_pct': _percent(median['max_loading_ratio']),
+        'stressed_peak_pct': _percent(stressed['max_loading_ratio']),
+        'critical_line': median['most_loaded_line'], 'stressed_critical_line': stressed['most_loaded_line'],
+        'grid_failure': median['grid_failure'], 'stressed_grid_failure': stressed['grid_failure'],
+        'overloaded_lines': median['overloaded_lines'], 'stressed_overloaded_lines': stressed['overloaded_lines'],
+    }
+
+
+def assess_one_hour_later(line_id, hour):
+    result = assess_delayed_outage(line_id, hour, 1)
+    return {key: result[key] for key in ('hour', 'verdict', 'peak_pct', 'stressed_peak_pct',
+                                        'critical_line', 'stressed_critical_line')}
 
 
 def simulate_choice(line_id, choice, hour=None):

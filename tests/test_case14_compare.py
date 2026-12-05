@@ -38,14 +38,18 @@ def test_persistence_never_calls_timestral_and_keeps_each_last_observation(monke
 
 
 def test_timestral_uses_the_same_cutoff_and_archives_the_model_response(monkeypatch):
+    stages = []
+
     class FixedForecaster:
         def forecast(self, series, intervals):
+            assert stages == ["forecast"]
             assert len(series) == 17 and {len(values) for values in series} == {505}
             paths = [[values[-1]] * intervals for values in series]
             return {'model': 'test-forecaster', 'created': 123, **{q: paths for q in compare.forecast.LEVELS}}
 
     monkeypatch.setattr(compare.forecast, 'Timestral', FixedForecaster)
-    evidence, archive = compare.assess_request(19, 'timestral')
+    evidence, archive = compare.assess_request(19, 'timestral', on_stage=stages.append)
+    assert stages == ["forecast", "outage"]
     record, = archive['forecasts']
     assert evidence['model'] == record['model'] == 'test-forecaster'
     assert record['created'] == 123 and record['cutoff_step'] == 504
@@ -91,6 +95,21 @@ def test_a_selected_hour_sets_the_same_cutoff_for_forecast_and_replay():
     assert outcome['line_id'] == 4 and 0 < outcome['steps_played'] <= 24
     assert outcome['end_reason'] != 'scenario_complete'
     assert set(outcome['connected_lines']) <= set(range(20))
+
+
+@pytest.mark.parametrize("delay", [1, 2, 3])
+def test_delayed_outage_forecasts_from_the_original_cutoff_across_midnight(monkeypatch, delay):
+    class FixedForecaster:
+        def forecast(self, series, intervals):
+            assert len(series[0]) == 23 * compare.STEPS_PER_HOUR + 1
+            assert intervals == compare.INTERVALS + delay * compare.STEPS_PER_HOUR
+            paths = [[values[-1]] * intervals for values in series]
+            return {"model": "test-forecaster", "created": 123, **{q: paths for q in compare.forecast.LEVELS}}
+
+    monkeypatch.setattr(compare.forecast, "Timestral", FixedForecaster)
+    delayed = compare.assess_delayed_outage(12, 23, delay)
+    assert delayed["hour"] == delay - 1
+    assert delayed["peak_pct"] == delayed["stressed_peak_pct"]
 
 
 def test_simultaneous_starts_create_independent_grids():

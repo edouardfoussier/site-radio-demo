@@ -132,7 +132,7 @@ class GridWorld:
                 'renewable': [bool(flag) for flag in self.env.gen_renewable],
             }
 
-    def assess_outage(self, line_id, load_mw, generation_mw):
+    def assess_outage(self, line_id, load_mw, generation_mw, *, delay_steps=0):
         """Simulate taking a line out now, under a supplied view of the coming intervals.
 
         `load_mw` and `generation_mw` hold one row per future interval. The episode itself does not advance.
@@ -163,10 +163,12 @@ class GridWorld:
                 overloaded = set()
                 steps = []  # the most loaded line at each interval, for questions about part of the window
                 for step in range(len(load)):
-                    seen, _, done, info = future.step(command if step == 0 else future.action_space())
+                    seen, _, done, info = future.step(command if step == delay_steps else future.action_space())
                     if done and (info['exception'] or step < len(load) - 1):
                         failed = True
                         break
+                    if step < delay_steps:
+                        continue
                     survived += 1
                     overloaded.update(int(i) for i in np.flatnonzero(seen.line_status & (seen.rho > 1)))
                     peak = int(seen.rho.argmax())
@@ -177,7 +179,7 @@ class GridWorld:
                         break
             finally:
                 future.close()
-            return {'line_id': line_id, 'intervals': len(load), 'grid_failure': failed,
+            return {'line_id': line_id, 'intervals': len(load) - delay_steps, 'grid_failure': failed,
                     'intervals_survived': survived, 'max_loading_ratio': finite(worst_ratio) if worst_ratio is not None else None,
                     'most_loaded_line': worst_line, 'overloaded_lines': sorted(overloaded), 'steps': steps}
 

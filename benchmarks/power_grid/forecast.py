@@ -109,13 +109,15 @@ def verdict(results, limit=1.0):
     return 'caution' if holds(results['median']) else 'no_go'
 
 
-def assess(world, forecaster, line_id, intervals=24, limit=1.0, *, record=None):
+def assess(world, forecaster, line_id, intervals=24, limit=1.0, *, record=None, on_forecast=None):
     """Forecast the coming intervals, simulate the outage in each view and say whether to go ahead."""
     # Compare every view at the same tick, even if a concurrent MCP request tries to advance it.
     with world.lock:
         history = world.history()
         cutoff = world.observe()['timestamp'] if record is not None else None
         look = outlook(history, forecaster, intervals, record=record, cutoff=cutoff)
+        if on_forecast is not None:
+            on_forecast()
         results = {name: world.assess_outage(line_id, load, generation)
                    for name, (load, generation) in views(history, look).items()}
     return {'line_id': line_id, 'intervals': intervals, 'loading_limit': limit,

@@ -6,10 +6,12 @@ import importlib
 import json
 from pathlib import Path
 from threading import Event, Thread
+from time import monotonic
 from unittest.mock import Mock
 from urllib.error import HTTPError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import Request, urlopen
+from xml.etree import ElementTree
 
 import pytest
 
@@ -39,8 +41,15 @@ def app(monkeypatch, tmp_path):
     monkeypatch.setattr(module, "SNAPSHOTS", tmp_path)
     trace, store = FakeLangfuse(), Mock()
     monkeypatch.setattr(module, "configured_services", lambda _: (trace, store))
-    assessment = {"line_id": 19, "verdict": "no_go", "peak_pct": 138.9}
-    monkeypatch.setattr(module.engine, "assess_request", lambda *_: (assessment, {"forecasts": ["raw-only-in-archive"]}))
+    assessment = {"line_id": 19, "verdict": "no_go", "peak_pct": 138.9, "stressed_peak_pct": 144}
+
+    def assess(*_, on_stage=None):
+        if on_stage is not None:
+            on_stage("forecast")
+            on_stage("outage")
+        return assessment, {"forecasts": ["raw-only-in-archive"]}
+
+    monkeypatch.setattr(module.engine, "assess_request", assess)
     simulate = Mock(return_value=({"steps_played": 24}, {"transitions": ["only-after-choice"]}))
     monkeypatch.setattr(module.engine, "simulate_choice", simulate)
     monkeypatch.setenv("MISTRAL_API_KEY", "unit-test")
@@ -72,8 +81,15 @@ def test_stream_publishes_forecast_and_text_before_the_validated_turn(app, monke
     ])
     monkeypatch.setattr(module.requests, "post", generate)
     events = []
+    activity = []
     run = module.handle("start", {"line_id": 19, "mode": "timestral"},
-                        on_text=lambda text: events.append(text), on_assessment=lambda view: events.append(view))
+                        on_text=events.append, on_assessment=events.append, on_activity=activity.append)
+    assert [step[-1]["label"] for step in activity[:5]] == [
+        "Grid2Op", "Timestral", "Grid2Op", "Mistral Large 4", "ClickHouse",
+    ]
+    assert all(step[-1]["status"] == "running" for step in activity[:5])
+    assert all(step["status"] == "done" for step in run["activity"])
+    assert run["activity"][-1]["after"] == 1
     assert events[0]["assessment"] == run["assessment"]
     assert events[0]["recommendation"] is None
     assert events[1:] == ["Wait", "Wait — this exceeds the limit."]
@@ -97,6 +113,7 @@ def test_interrupted_stream_preserves_forecast_without_committing_advice(app, mo
     assert err.value.stage == "recommendation"
     assert err.value.partial["assessment"]["peak_pct"] == 138.9
     assert err.value.partial["recommendation"] is None and not err.value.partial["chat"]
+    assert err.value.partial["activity"][-1]["status"] == "failed"
     simulate.assert_not_called()
 
 
@@ -120,11 +137,13 @@ def test_case14_calls_on_request_and_takes_the_decision_on_the_call(app, monkeyp
 
     monkeypatch.setattr(server.phone, "settings", lambda: line)
     monkeypatch.setattr(server.phone, "place_call", place_call)
-    monkeypatch.setattr(server.phone, "call_status", lambda sid: "ringing")
+    hangup_received = Event()
+    monkeypatch.setattr(server.phone, "call_status", lambda sid: "completed" if hangup_received.is_set() else "ringing")
     monkeypatch.setattr(server.phone, "valid_signature", lambda url, data, signature: signature == "test")
     monkeypatch.setattr(server, "POLL_SECONDS", .01)
     monkeypatch.setattr(server.voice, "available", lambda: False)
     monkeypatch.setattr(server, "mistral_available", lambda: True)
+    monkeypatch.delenv("SITE_RADIO_PHONE_LANGUAGE", raising=False)
     monkeypatch.setattr(module, "mistral_answer", lambda *args, **kwargs: ("postpone", "The line is overloaded.", {}))
 
     with ThreadingHTTPServer(("127.0.0.1", 0), server.Handler) as http:
@@ -132,23 +151,34 @@ def test_case14_calls_on_request_and_takes_the_decision_on_the_call(app, monkeyp
         worker.start()
         base = f"http://127.0.0.1:{http.server_port}"
 
-        def post(path, payload):
+        def post(path, payload, stream=False):
+            headers = {"Content-Type": "application/json"}
+            if stream:
+                headers["Accept"] = "application/x-ndjson"
             req = Request(base + "/api/case14/" + path, json.dumps(payload).encode(),
-                          {"Content-Type": "application/json"})
+                          headers)
             with urlopen(req, timeout=5) as response:
+                if stream:
+                    return [json.loads(row) for row in response if row.strip()]
                 return json.load(response)
 
         def callback(path, payload, signature="test"):
             headers = {"X-Twilio-Signature": signature} if signature is not None else {}
             req = Request(base + path, urlencode(payload).encode(), headers)
             with urlopen(req, timeout=5) as response:
-                body = response.read().decode()
-            if "<Redirect" in body:
-                # Twilio follows the hold message to the reply prepared in the background.
-                target = urlsplit(body.split('<Redirect method="POST">')[1].split("<")[0].replace("&amp;", "&"))
-                keep = {k: v for k, v in payload.items() if k in ("AccountSid", "CallSid")}
-                return callback(f"{target.path}?{target.query}", keep, signature)
-            return body
+                return response.read().decode()
+
+        def action(twiml, element="Gather"):
+            node = ElementTree.fromstring(twiml).find(element)
+            url = urlsplit(node.text if element == "Redirect" else node.get("action"))
+            return f"{url.path}?{url.query}"
+
+        def finish_turn(reply):
+            deadline = monotonic() + 2
+            while ElementTree.fromstring(reply).find("Redirect") is not None and monotonic() < deadline:
+                reply = callback(action(reply, "Redirect"), {})
+            assert ElementTree.fromstring(reply).find("Redirect") is None
+            return reply
 
         try:
             baseline = post("start", {"line_id": 19, "mode": "persistence"})
@@ -172,66 +202,221 @@ def test_case14_calls_on_request_and_takes_the_decision_on_the_call(app, monkeyp
             assert len(urls) == 1 and "approval" not in handoff["phone"] and "sid" not in handoff["phone"]
             query = urlsplit(urls[0]).query
             prompt = callback("/phone/prompt?" + query, {})
-            assert "Case 14" in prompt and "Grid2Op" in prompt and "line 4 at 21:00" in prompt
+            assert "Case 14 simulation, line 4 at 21:00. Postpone. Peak load 144 percent." in prompt
+            assert "Option 1: Approve the outage." in prompt
+            assert "Option 2: Postpone the maintenance." in prompt
+            assert 'input="dtmf speech"' in prompt
+            answer = action(prompt)
 
             consult = module.RUNS[run["id"]]
             consult.phone.caller = Mock()
-            consult.phone.caller.reply.return_value = ("The line is overloaded.", None)
+            model_started, release_reply = Event(), Event()
+
+            def slow_reply(*args):
+                model_started.set()
+                assert release_reply.wait(5)
+                return "The line is overloaded.", "1"
+
+            consult.phone.caller.reply.side_effect = slow_reply
             with pytest.raises(HTTPError) as forbidden:
-                callback("/phone/answer?" + query, {"Digits": "1"}, signature="invalid")
+                callback(answer, {"Digits": "1"}, signature="invalid")
             assert forbidden.value.code == 403
             with pytest.raises(HTTPError) as wrong_call:
-                callback("/phone/answer?" + query, {"AccountSid": line["sid"], "CallSid": "other", "Digits": "1"},
-                         signature=None)
+                callback(answer, {"AccountSid": line["sid"], "CallSid": "other", "Digits": "1"}, signature=None)
             assert wrong_call.value.code == 403
-            repeated = callback("/phone/answer?" + query,
-                {"AccountSid": line["sid"], "CallSid": "CA-test", "Digits": "9"}, signature=None)
-            assert "Option 1: Approve the outage." in repeated and "Option 2: Postpone the maintenance." in repeated
-            simulate.assert_not_called()
-            response = callback("/phone/answer?" + query, {"SpeechResult": "Why option one?"})
+            repeated = finish_turn(callback(answer, {
+                "AccountSid": line["sid"], "CallSid": "CA-test", "Digits": "9",
+            }, signature=None))
+            assert "Option 1: Approve the outage." in repeated
+            answer = action(repeated)
+            unclear = callback(answer, {"SpeechResult": "Hang up", "Confidence": "0.2"})
+            assert action(unclear) == answer
+            assert ElementTree.fromstring(unclear).find("Hangup") is not None
+            assert ElementTree.fromstring(unclear).find("Redirect") is None
+            question = {"SpeechResult": "Why option one?"}
+            try:
+                waiting = callback(answer, {**question, "AccountSid": line["sid"], "CallSid": "CA-test"},
+                                   signature=None)
+                assert model_started.wait(1)
+                assert "Checking." in waiting
+                assert action(waiting, "Redirect") == answer
+                assert action(callback(answer, question), "Redirect") == answer
+                during_call = post("status", {"id": run["id"]})
+                assert during_call["status"] == "pending"
+                question_entry, pending_reply = during_call["activity"][-2:]
+                assert any(item["label"] == "Case 14 briefing · Phone" for item in during_call["activity"])
+                assert question_entry["label"] == "You · Phone" and question_entry["content"] == question["SpeechResult"]
+                assert pending_reply["label"] == "Mistral Large 4 · Phone" and pending_reply["status"] == "running"
+            finally:
+                release_reply.set()
+            response = finish_turn(waiting)
             assert "The line is overloaded" in response
+            assert callback(answer, question) == response
+            consult.phone.caller.reply.assert_called_once()
             assert any(o["name"] == "case14-phone-question" and o["trace_context"] == consult.trace_context
                        for o, span in trace.observations)
-            # A question that names an option is not a decision.
-            assert "The line is overloaded" in callback("/phone/answer?" + query, {"SpeechResult": "Proceed?"})
-            assert post("status", {"id": run["id"]})["status"] == "pending"
+            answered = post("status", {"id": run["id"]})
+            assert answered["activity"][-1]["content"] == "The line is overloaded."
+            assert len(answered["activity"]) == len(during_call["activity"])
+            assert answered["chat"] == run["chat"]
+            answer = action(response)
             simulate.assert_not_called()
 
-            # A question about part of the window switches the dashboard to that horizon's numbers.
             consult.assessment["horizons"] = [
                 {"minutes": 60, "peak_pct": 121.5, "critical_line": 9, "grid_failure": False, "stressed_peak_pct": 127.0},
-                {"minutes": 120, "peak_pct": 138.9, "critical_line": 9, "grid_failure": False, "stressed_peak_pct": 141.3}]
-            assert post("status", {"id": run["id"]})["focus"] is None
-            callback("/phone/answer?" + query, {"SpeechResult": "What is the forecast for one hour?"})
+                {"minutes": 120, "peak_pct": 138.9, "critical_line": 9, "grid_failure": False, "stressed_peak_pct": 141.3},
+            ]
+            response = finish_turn(callback(answer, {"SpeechResult": "What is the forecast for one hour?"}))
             assert consult.phone.caller.reply.call_args.args[1]["requested_horizon"]["peak_pct"] == 121.5
             assert post("status", {"id": run["id"]})["focus"] == 60
-            callback("/phone/answer?" + query, {"SpeechResult": "And for 2 hours?"})
+            response = finish_turn(callback(action(response), {"SpeechResult": "And for 2 hours?"}))
             assert post("status", {"id": run["id"]})["focus"] == 120
-            callback("/phone/answer?" + query, {"SpeechResult": "And for five hours?"})
-            assert post("status", {"id": run["id"]})["focus"] == 120 and "requested_horizon" not in consult.phone.caller.reply.call_args.args[1]
-            assert server.horizon_sentence(consult.assessment["horizons"][0]).startswith(
-                "Over the next hour, the median forecast peaks at 121.5 percent on line 9, and the prudent scenario at 127.0 percent.")
-            simulate.assert_not_called()
+            response = finish_turn(callback(action(response), {"SpeechResult": "And for five hours?"}))
+            assert "requested_horizon" not in consult.phone.caller.reply.call_args.args[1]
+            assert post("status", {"id": run["id"]})["focus"] == 120
+            consult.phone.caller.reply.reset_mock()
+            answer = action(response)
 
-            # A spoken decision is simulated at once, without a click on the dashboard.
-            assert "maintenance is postponed" in callback("/phone/answer?" + query, {"SpeechResult": "Postpone."})
+            release_comparison = Event()
+
+            def after_delay(line_id, hour, delay, *, on_forecast):
+                assert (line_id, hour) == (4, 21)
+                if delay == 1:
+                    assert release_comparison.wait(5)
+                on_forecast("test-timestral")
+                verdict, peak = {1: ("caution", 108), 2: ("go", 97), 3: ("no_go", 152)}[delay]
+                return {"hour": (hour + delay) % 24, "verdict": verdict, "peak_pct": peak - 10,
+                        "stressed_peak_pct": peak, "critical_line": 1, "stressed_critical_line": 0,
+                        "overloaded_lines": [1], "stressed_overloaded_lines": [0]}
+
+            comparison = Mock(side_effect=after_delay)
+            monkeypatch.setattr(module.engine, "assess_delayed_outage", comparison)
+            assert 'language="en-US"' in prompt
+            try:
+                waiting = callback(answer, {"SpeechResult": "It is better 1 one hour?"})
+                assert "Checking." in waiting
+                assert action(waiting, "Redirect") == answer
+                running = post("status", {"id": run["id"]})
+                assert running["phone"]["comparison"]["status"] == "running"
+                assert running["focus"] is None
+                assert running["activity"][-1]["tool"] == "timestral.forecast"
+                assert running["activity"][-1]["status"] == "running"
+            finally:
+                release_comparison.set()
+            response = finish_turn(waiting)
+            assert "Safer, but still risky. Peak load goes from 144 to 108 percent." in response
+            consult.phone.caller.reply.assert_not_called()
+            response = finish_turn(callback(action(response), {"SpeechResult": "Show me the critical line."}))
+            deadline = monotonic() + 2
+            while monotonic() < deadline:
+                preview = post("status", {"id": run["id"]})
+                if preview["phone"]["comparison"]["status"] == "ready":
+                    break
+            assert preview["hour"] == 21 and preview["choice"] is None
+            assert preview["phone"]["focused_line"] == 0
+            assert preview["phone"]["comparison"]["hour"] == 22
+            assert preview["phone"]["comparison"]["stressed_overloaded_lines"] == [0]
+            tools = {item["tool"]: item for item in preview["activity"] if "tool" in item}
+            assert tools["timestral.forecast"]["status"] == "done"
+            assert tools["grid2op.assess_outage"]["status"] == "done"
+            assert tools["dashboard.preview_outage"]["arguments"] == {"line_id": 4, "start": "22:00"}
+            assert tools["dashboard.highlight_line"]["status"] == "done"
+            response = finish_turn(callback(action(response), {"SpeechResult": "Et dans 1h ?"}))
+            assert "Peak load goes from 144 to 108 percent." in response
+            assert [call.args for call in comparison.call_args_list] == [(4, 21, 1)]
+
+            response = finish_turn(callback(action(response), {"SpeechResult": "Et dans 2h ?"}))
+            assert "Yes. Peak load goes from 144 to 97 percent." in response
+            two_hours = post("status", {"id": run["id"]})["phone"]
+            assert two_hours["comparison"]["hour"] == 23 and two_hours["comparison"]["delay_hours"] == 2
+            assert two_hours["focused_line"] is None
+
+            response = finish_turn(callback(action(response), {"SpeechResult": "Is it better in three hours?"}))
+            assert "No. Waiting increases risk. Peak load goes from 144 to 152 percent." in response
+            three_hours = post("status", {"id": run["id"]})["phone"]["comparison"]
+            assert three_hours["hour"] == 0 and three_hours["delay_hours"] == 3
+
+            response = finish_turn(callback(action(response), {"SpeechResult": "What about at 11 PM?"}))
+            assert "Peak load goes from 144 to 97 percent." in response
+            assert post("status", {"id": run["id"]})["phone"]["comparison"] == two_hours["comparison"]
+
+            response = finish_turn(callback(action(response), {"SpeechResult": "What about in four hours?"}))
+            assert "Choose a whole hour one to three hours later." in response
+            assert [call.args for call in comparison.call_args_list] == [(4, 21, 1), (4, 21, 2), (4, 21, 3)]
+            response = finish_turn(callback(action(response), {"SpeechResult": "Proceed?"}))
+            assert "The line is overloaded" in response
+            assert post("status", {"id": run["id"]})["status"] == "pending"
+            answer = action(response)
+            speech = {"SpeechResult": "C’est bon, c’est fini, merci."}
+            goodbye = finish_turn(callback(answer, speech))
+            root = ElementTree.fromstring(goodbye)
+            assert root.find("Hangup") is not None and root.find("Gather") is None
+            assert callback(answer, speech) == goodbye
+            ending = post("status", {"id": run["id"]})
+            assert ending["phone"]["status"] == "ending" and ending["choice"] is None
+            assert len([item for item in ending["activity"] if item.get("tool") == "twilio.hangup"]) == 1
+            hangup_received.set()
+            deadline = monotonic() + 2
+            while post("status", {"id": run["id"]})["phone"]["status"] != "completed":
+                assert monotonic() < deadline
+            simulate.assert_not_called()
+            completed = post("decision", {"id": run["id"], "choice": "postpone"})
+            assert completed["status"] == "completed" and completed["decision_channel"] == "dashboard"
+            assert completed["phone"]["status"] == "completed"
+            assert post("call-request", request)["phone"]["status"] == "completed"
+            assert "already closed" in callback(answer, {"Digits": "1"})
             simulate.assert_called_once_with(4, "postpone", 21)
-            completed = post("status", {"id": run["id"]})
-            assert completed["status"] == "completed" and completed["decision_channel"] == "phone"
-            assert completed["phone"]["status"] == "answered"
-            assert post("call-request", request)["phone"]["status"] == "answered"
-            assert "already closed" in callback("/phone/answer?" + query, {"Digits": "1"})
-            simulate.assert_called_once_with(4, "postpone", 21)
-            assert store.write.call_args.kwargs["payload"]["channel"] == "phone"
+            assert store.write.call_args.kwargs["payload"]["channel"] == "dashboard"
 
             # A phone run dials as soon as the recommendation exists; the page's own request then joins that call.
-            second = post("start", {"line_id": 4, "hour": 21, "mode": "timestral"})
             monkeypatch.setattr(server, "tunnel_connected", lambda _: True)
+            hangup_received.clear()
             placed.clear()
-            server.call_on_recommendation(module.RUNS[second["id"]])
+            events = post("start", {"line_id": 4, "hour": 21, "mode": "timestral", "call": True}, stream=True)
+            assert any(event["type"] == "activity" for event in events)
+            assert events[-1]["type"] == "result" and events[-1]["status"] == 200
+            second = events[-1]["data"]
+            assert second["phone"] is not None
             assert placed.wait(2) and len(urls) == 2
             joined = post("call-request", {"request_id": str(uuid4()), "line_id": 4, "run_id": second["id"]})
             assert joined["status"] == "already_requested" and joined["interactive"] and len(urls) == 2
+            second_prompt = callback("/phone/prompt?" + urlsplit(urls[1]).query, {})
+            simulate.reset_mock()
+            started, release_choice = Event(), Event()
+
+            def slow_simulation(*args):
+                started.set()
+                assert release_choice.wait(5)
+                return simulate.return_value
+
+            simulate.side_effect = slow_simulation
+            response = callback(action(second_prompt), {"SpeechResult": "Postpone."})
+            try:
+                assert started.wait(1)
+                assert "Simulating your choice." in response
+                assert callback(action(second_prompt), {"SpeechResult": "Postpone."}) == response
+                result_path = action(response, "Redirect")
+                with pytest.raises(HTTPError) as wrong_result:
+                    callback(result_path, {"AccountSid": line["sid"], "CallSid": "other"}, signature=None)
+                assert wrong_result.value.code == 403
+            finally:
+                release_choice.set()
+            assert "maintenance is postponed" in finish_turn(response)
+            voiced = post("status", {"id": second["id"]})
+            assert voiced["decision_channel"] == "phone" and voiced["phone"]["status"] == "answered"
+            simulate.assert_called_once_with(4, "postpone", 21)
+            assert store.write.call_args.kwargs["payload"]["channel"] == "phone"
+
+            simulate.side_effect = None
+            simulate.reset_mock()
+            placed.clear()
+            keypad = post("start", {"line_id": 4, "hour": 21, "mode": "timestral"})
+            post("call-request", {"request_id": str(uuid4()), "line_id": 4, "run_id": keypad["id"]})
+            assert placed.wait(2)
+            keypad_prompt = callback("/phone/prompt?" + urlsplit(urls[2]).query, {})
+            assert "outage is approved" in finish_turn(callback(action(keypad_prompt), {"Digits": "1"}))
+            assert post("status", {"id": keypad["id"]})["decision_channel"] == "phone"
+            simulate.assert_called_once_with(4, "proceed", 21)
         finally:
             for run in module.RUNS.values():
                 if run.phone:

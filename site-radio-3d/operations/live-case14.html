@@ -23,7 +23,10 @@
       <div class="location">Grid2Op <span>/</span> case14 <span id="map-counts"></span></div>
       <a class="nav-link" href="/case14">Recorded runs ↗</a>
       <a class="nav-link results-link" href="/case14/resultats">Results &amp; architecture ↗</a>
-      <time id="grid-time" class="grid-time" datetime="18:00" aria-label="Simulated time">18:00</time>
+      <div class="grid-clock">
+        <span id="preview-label" class="preview-label" hidden>Outage preview</span>
+        <time id="grid-time" class="grid-time" datetime="18:00" aria-label="Simulated time">18:00</time>
+      </div>
 
       <div class="hud-toggles">
         <button type="button" id="toggle-schematic" aria-controls="schematic-hud" aria-pressed="true">Schematic</button>
@@ -73,6 +76,15 @@
           <div class="meter-legend"><span>0–<span id="meter-max">150%</span></span><span class="limit-key">Limit 100%</span></div>
         </div>
 
+        <section id="delay-comparison" class="compare-panel" aria-live="polite" hidden>
+          <div class="panel-title" id="delay-title">Later outage</div>
+          <p id="delay-status"></p>
+          <table id="delay-table" hidden>
+            <thead><tr><th>Start</th><th>Median peak</th><th>Prudent peak</th><th>Verdict</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <button type="button" id="toggle-delay-preview" hidden>Back to current view</button>
+        </section>
         <div class="map-key">
           <span><i class="key-node" aria-hidden="true"></i>Substation</span>
           <span title="Pulse density, speed and brightness follow an illustrative daily load profile."><i class="key-flow" aria-hidden="true"></i>Illustrative flow</span>
@@ -109,7 +121,6 @@
 
       <p id="case14-phone-status" role="status" hidden></p>
       <div class="decision-zone" id="operator-zone" hidden>
-        <button type="button" id="call-operator">Call me</button>
         <p id="action-hint">Choose an action for the next two simulated hours.</p>
         <div class="decision-actions">
           <button type="button" id="choice-postpone">Postpone</button>
@@ -141,10 +152,7 @@
       </div>
       <div class="scenario-actions">
         <button class="primary" type="submit" id="start-live">Run simulation</button>
-        <button type="button" id="start-phone" title="Run the simulation and phone the operator when the recommendation is ready" hidden>
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg>
-          <span>Run with phone call</span>
-        </button>
+        <button class="phone-run" type="submit" id="start-with-phone">Run with phone call</button>
       </div>
     </form>
   </main>

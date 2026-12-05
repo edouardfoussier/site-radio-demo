@@ -47,6 +47,9 @@ def test_transcribe_uploads_the_recording(sent):
     assert sent["url"].endswith("/v1/audio/transcriptions") and b"RIFFdata" in sent["body"]
     assert b'name="model"' in sent["body"] and b'filename="answer.wav"' in sent["body"]
     assert sent["headers"]["Content-type"].startswith("multipart/form-data; boundary=")
+    assert b'name="language"' in sent["body"]
+    assert voice.transcribe(b"RIFFdata", language=None) == "Yes, go ahead."
+    assert b'name="language"' not in sent["body"]
 
 
 def test_voice_can_be_switched_off(sent, monkeypatch):

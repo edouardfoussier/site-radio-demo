@@ -25,6 +25,7 @@ window.Case14Scene = (() => {
   const MAX_PULSES = 12;
   const COLORS = {normal: 0x9caeab, requested: 0x55d1ff, safe: 0xa2e1c0,
     danger: 0xff663e, caution: 0xffc15c, observed: 0xaddaca, disconnected: 0x74828a};
+  const PREVIEW_GREEN = 0x64f59d;
 
   function lineFlow(hour, lineId, risk) {
     const next = DAILY_LOAD.findIndex(([time]) => time > hour);
@@ -429,7 +430,7 @@ window.Case14Scene = (() => {
       container.dataset.lightingHour = String(hour);
     }
 
-    const activePins = [pin("","grid3d-tag"),pin("","grid3d-tag")];
+    const activePins = Array.from({length: 3}, () => pin("","grid3d-tag"));
     const pinStyle = "position:absolute;transform:translate(-50%,-100%);white-space:nowrap;letter-spacing:.025em;font:700 11px/1.2 ui-monospace,monospace;padding:3px 6px;border-radius:4px;color:#0c2022;box-shadow:0 2px 6px #001312a0";
     activePins.forEach(elem=>{ elem.style.cssText=pinStyle;elem.hidden=true; });
     const pinAnchors = new Map();
@@ -552,9 +553,11 @@ window.Case14Scene = (() => {
       for (const [id,circuit] of circuits) {
         const isRequest=id===view.requestLine;
         const isPeak=id===view.highlightLine;
+        const previewOpen = id === view.previewOpenLine;
         circuit.risk = view.risks?.get(id) ?? null;
         circuit.flow = lineFlow(currentHour, id, circuit.risk);
-        circuit.energized = (view.inService?.has(id) ?? true) && !(isRequest && completed && view.choice === "proceed");
+        circuit.energized = (view.inService?.has(id) ?? true) && !previewOpen
+          && !(isRequest && completed && view.choice === "proceed");
         if (circuit.energized) activeFlows++;
         let role="normal";
         if (isRequest) role="requested";
@@ -573,16 +576,29 @@ window.Case14Scene = (() => {
         circuit.band.material.color.setHex(color);
         circuit.band.material.opacity=.27;
         circuit.corona.visible=role!=="normal" && role!=="disconnected";
-        if (!isRequest && !isPeak) continue;
+        const focused = id === view.focusedLine;
+        if (focused || previewOpen) {
+          const accent = previewOpen ? PREVIEW_GREEN : 0x20ddff;
+          circuit.band.visible = true;
+          circuit.band.material.color.setHex(accent);
+          circuit.band.material.opacity = .85;
+          circuit.corona.visible = true;
+          circuit.glowMaterial.color.setHex(accent);
+          circuit.glowMaterial.opacity = .85;
+        }
+        if (!isRequest && !isPeak && !focused) continue;
         const elem=activePins[nextPin++];
         elem.hidden=false;
         elem.dataset.lineId=String(id);
         elem.dataset.role=role;
-        elem.style.backgroundColor=circuit.material.color.getStyle();
+        elem.style.backgroundColor=previewOpen ? "#64f59d" : circuit.material.color.getStyle();
         const value=isPeak && Number.isFinite(view.peakPct) ? " · "+view.peakPct.toLocaleString("en-US",{maximumFractionDigits:1})+"%" : "";
-        elem.textContent="L"+id+(role==="disconnected" ? " · open" : value);
+        elem.textContent=(previewOpen ? "Preview · " : focused ? "Voice focus · " : "")
+          +"L"+id+(role==="disconnected" ? " · open" : value);
         pinAnchors.set(elem,circuit.anchor);
       }
+      container.dataset.focusedLine = view.focusedLine ?? "";
+      container.dataset.previewOpenLine = view.previewOpenLine ?? "";
       container.dataset.energizedLines = String(activeFlows);
       if (!riskKey || reduced.matches || !circuits.get(view.highlightLine)?.energized) {
         pulseLine=null;

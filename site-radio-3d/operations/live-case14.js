@@ -14,13 +14,16 @@ let actionFailed = false;
 let lastFeed;
 let networkScene = null;
 let streamDraft = null;
+let assessmentActivity = null;
 let pendingQuestion = "";
 let archiveBusy = false;
 let archiveMessage = "";
 let callRequestId = null;
 let phonePoll;
 let topologyReady = false;
-const activePhoneStates = new Set(["queued", "initiated", "ringing", "in-progress"]);
+let dismissedPreview = null;
+let preparingPhoneRun = false;
+const activePhoneStates = new Set(["queued", "initiated", "ringing", "in-progress", "ending"]);
 const compactHud = matchMedia("(max-width: 720px)");
 
 function line() { return Number(el("live-line").value); }
@@ -278,10 +281,10 @@ function labelPosition(path, occupied) {
   return fallback;
 }
 
-function showLineTags(map, highlight, state) {
+function showLineTags(map, highlight, state, preview) {
   const layer = el("grid-tags");
   if (!layer) return;
-  const key = [line(), highlight, state].join(":");
+  const key = [line(), highlight, state, preview?.hour].join(":");
   if (layer.dataset.key === key) return;
   layer.dataset.key = key;
   layer.replaceChildren();
@@ -294,7 +297,7 @@ function showLineTags(map, highlight, state) {
     if (!path) continue;
     const point = labelPosition(path, occupied);
     const tag = svg("g", { class: "grid-tag", transform: `translate(${point.x} ${point.y})` });
-    for (const className of ["requested", "limiting", "danger", "caution"]) {
+    for (const className of ["requested", "limiting", "danger", "caution", "preview-open"]) {
       if (path.classList.contains(className)) tag.classList.add(className);
     }
     const label = svg("text", { "text-anchor": "middle", "dominant-baseline": "central" });
@@ -305,20 +308,35 @@ function showLineTags(map, highlight, state) {
   }
 }
 
+function previewKey(run) {
+  const later = run?.phone?.comparison;
+  if (run?.outcome || later?.status !== "ready") return null;
+  return `${run.id}:${run.phone.preview_revision ?? later.delay_hours}`;
+}
+
+function activePreview(run) {
+  const key = previewKey(run);
+  return key && key !== dismissedPreview ? run.phone.comparison : null;
+}
+
 function showMap(run, state, schematicOnly = false) {
   const map = el("grid-map");
-  const a = run?.assessment;
+  const preview = activePreview(run);
+  const a = preview ? {...preview, loading_limit_pct: run.assessment.loading_limit_pct} : run?.assessment;
+  const mapHour = preview?.hour ?? hour();
+  const focusedLine = !preview && previewKey(run) ? null : run?.phone?.focused_line;
+  if (preview) state = {go: "safe", caution: "caution", no_go: "danger"}[preview.verdict];
   const affected = exposedLine(a);
   const alert = ["danger", "caution"].includes(state);
   const highlight = state === "completed" ? run.outcome.critical_line : state === "error" ? null : alert ? affected : a?.critical_line;
   const hasLine = Number.isInteger(highlight);
   const label = state === "completed" ? "Observed peak" : alert ? "Predicted overload" : "Predicted peak";
   const completed = state === "completed";
-  const disconnected = completed && run.choice === "proceed";
-  const requestLabel = disconnected ? "Disconnected" : "Maintenance";
+  const disconnected = Boolean(preview) || (completed && run.choice === "proceed");
+  const requestLabel = preview ? "Preview open" : disconnected ? "Disconnected" : "Maintenance";
   const peakPct = completed ? run.outcome.peak_pct
     : alert && hasLine && !(a.peak_pct > a.loading_limit_pct) ? a.stressed_peak_pct : a?.peak_pct ?? null;
-  const connected = completed ? run.outcome.connected_lines : a?.connected_lines;
+  const connected = completed ? run.outcome.connected_lines : run?.assessment?.connected_lines;
   const inService = Array.isArray(connected) ? new Set(connected) : null;
   const risks = new Map((completed ? run.outcome.overloaded_lines ?? [] : a?.overloaded_lines ?? []).map(id => [id, "danger"]));
   if (!completed) {
@@ -331,14 +349,16 @@ function showMap(run, state, schematicOnly = false) {
     el("critical-key").hidden = !hasLine;
     if (hasLine) el("key-critical").textContent = label + " · line " + highlight;
 
-    const description = `Case14 grid. ${requestLabel} on line ${line()}.` +
+    const description = `Case14 grid. ${requestLabel} on line ${line()}${preview ? " at " + clock(mapHour) : ""}.` +
       (hasLine ? ` ${label} on line ${highlight}.` : "");
     el("grid-description").textContent = description;
     el("grid-scene3d").setAttribute("aria-label", "3D grid view. " + description);
 
     networkScene?.update({
       requestLine: line(),
-      hour: hour(),
+      hour: mapHour,
+      previewOpenLine: preview ? line() : null,
+      focusedLine,
       highlightLine: hasLine ? highlight : null,
       risk: alert && hasLine ? state : null,
       stage: state,
@@ -356,6 +376,8 @@ function showMap(run, state, schematicOnly = false) {
     const id = Number(path.dataset.lineId);
     const open = id === line() && disconnected || Boolean(inService && !inService.has(id));
     const risk = risks.get(id);
+    path.classList.toggle("voice-focus", id === focusedLine);
+    path.classList.toggle("preview-open", Boolean(preview) && id === line());
     path.classList.toggle("requested", id === line());
     path.classList.toggle("limiting", id === highlight);
     path.classList.toggle("open", open);
@@ -367,13 +389,13 @@ function showMap(run, state, schematicOnly = false) {
     flow.classList.toggle("open", open || !lineFlow);
     flow.dataset.risk = risk ?? "normal";
     if (open || !lineFlow) continue;
-    const {count, speed, strength} = lineFlow(hour(), id, risk);
+    const {count, speed, strength} = lineFlow(mapHour, id, risk);
     const length = path.getTotalLength();
     flow.style.setProperty("--flow-spacing", 100 / count);
     flow.style.setProperty("--flow-period", `${Math.max(.09, length / (24 * speed * count))}s`);
     flow.style.opacity = strength;
   }
-  showLineTags(map, highlight, state);
+  showLineTags(map, highlight, state, preview);
 }
 
 function showAlert(run, state) {
@@ -504,30 +526,57 @@ function showChat(run) {
   const feed = el("chat-feed");
   const failure = errors.get("timestral");
   const placeholder = failure ? failure.message + " Retry Timestral to receive a recommendation."
-    : loading.has("timestral") ? "Mistral is preparing an assessment from the Timestral forecast…"
+    : loading.has("timestral") ? "Starting the assessment…"
     : "Run the simulation to receive the agent’s recommendation.";
-  const content = run?.chat?.length ? run.chat : placeholder;
+  const chat = run?.chat ?? [];
+  const activity = assessmentActivity ?? run?.activity ?? [];
+  const messages = [];
+  for (let index = 0; index <= chat.length; index++) {
+    messages.push(...activity.filter(event => Math.min(event.after, chat.length) === index));
+    if (index < chat.length) messages.push(chat[index]);
+  }
+  if (pendingQuestion) messages.push({role: "user", content: pendingQuestion});
+  const showPlaceholder = !messages.length || (failure && !chat.length);
+  const content = JSON.stringify([messages, showPlaceholder ? placeholder : null]);
   if (lastFeed !== content) {
     lastFeed = content;
     feed.replaceChildren();
-    if (typeof content === "string") {
+    for (const message of messages) {
+      const entry = document.createElement("div");
+      const operator = message.role === "user";
+      entry.className = "chat-entry" + (operator ? " operator" : message.role === "tool" ? " tool" : "");
+      const author = document.createElement("strong");
+      author.textContent = message.label ?? (operator ? "You" : "Mistral Large 4");
+      if (message.status) {
+        const status = document.createElement("span");
+        status.className = "chat-entry-status";
+        status.dataset.state = message.status;
+        status.textContent = {running: "In progress", done: "Done", failed: "Failed"}[message.status];
+        author.append(status);
+      }
+      const text = document.createElement("p");
+      appendFormattedMessage(text, message.content);
+      entry.append(author);
+      if (message.tool) {
+        const name = document.createElement("code");
+        name.className = "tool-call-name";
+        name.textContent = `Tool call · ${message.tool}`;
+        entry.append(name);
+        if (message.arguments) {
+          const args = document.createElement("div");
+          args.className = "tool-call-arguments";
+          args.textContent = Object.entries(message.arguments).map(([key, value]) => `${key}=${value}`).join(" · ");
+          entry.append(args);
+        }
+      }
+      entry.append(text);
+      feed.append(entry);
+    }
+    if (showPlaceholder) {
       const note = document.createElement("p");
       note.className = "agent-placeholder";
       note.textContent = placeholder;
       feed.append(note);
-    } else {
-      const messages = pendingQuestion ? [...content, {role: "user", content: pendingQuestion}] : content;
-      for (const message of messages) {
-        const entry = document.createElement("div");
-        const operator = message.role === "user";
-        entry.className = "chat-entry" + (operator ? " operator" : "");
-        const author = document.createElement("strong");
-        author.textContent = operator ? "You" : "Mistral Large 4";
-        const text = document.createElement("p");
-        appendFormattedMessage(text, message.content);
-        entry.append(author, text);
-        feed.append(entry);
-      }
     }
     feed.scrollTop = feed.scrollHeight;
   }
@@ -594,6 +643,41 @@ async function retryArchives() {
   render();
 }
 
+function showDelayComparison(run) {
+  const panel = el("delay-comparison");
+  const later = run?.phone?.comparison;
+  panel.hidden = !later;
+  if (!later) return;
+  const delay = later.delay_hours ?? 1;
+  el("delay-title").textContent = `Outage ${delay} ${delay === 1 ? "hour" : "hours"} later`;
+  const ready = later.status === "ready";
+  const table = el("delay-table");
+  table.hidden = !ready;
+  const toggle = el("toggle-delay-preview");
+  toggle.hidden = !previewKey(run);
+  toggle.textContent = activePreview(run) ? "Back to current view" : "Show outage preview";
+  const focused = run.phone.focused_line;
+  el("delay-status").textContent = ready
+    ? (Number.isInteger(focused) ? `Highlighted limiting line · L${focused}` : "")
+    : later.status === "running" ? `Simulating the ${Number.isInteger(later.hour) ? clock(later.hour) : "later"} outage…`
+      : "Comparison unavailable. Ask again to retry.";
+  if (!ready) return;
+  const rows = [[run.hour, run.assessment], [later.hour, later]].map(([start, data]) => {
+    const row = document.createElement("tr");
+    const verdict = {go: "Go", caution: "Caution", no_go: "No go"}[data.verdict];
+    const startLabel = clock(start) + (start < run.hour ? " (+1d)" : "");
+    for (const value of [startLabel, formatPeak(data.peak_pct), formatPeak(data.stressed_peak_pct), verdict]) {
+      row.insertCell().textContent = value;
+    }
+    return row;
+  });
+  table.tBodies[0].replaceChildren(...rows);
+}
+
+function phoneNeedsUpdate(call) {
+  return activePhoneStates.has(call?.status) || call?.comparison_pending || call?.comparison?.status === "running";
+}
+
 function showPhoneStatus(run) {
   const notice = el("case14-phone-status");
   const call = run?.phone;
@@ -604,6 +688,7 @@ function showPhoneStatus(run) {
     initiated: "Calling the operator" + recipient,
     ringing: "Operator phone ringing" + recipient,
     "in-progress": "Operator on the phone" + recipient,
+    ending: "Ending the phone call.",
     answered: "Decision received by phone.",
     decided: "Decision received on the dashboard.",
     busy: "The operator’s line was busy. Choose on the dashboard.",
@@ -614,13 +699,13 @@ function showPhoneStatus(run) {
   }[call?.status];
   notice.hidden = !status;
   if (notice.textContent !== (status ?? "")) notice.textContent = status ?? "";
-  if (activePhoneStates.has(call?.status) && !phonePoll) phonePoll = setTimeout(pollPhone, 2000);
+  if (phoneNeedsUpdate(call) && !phonePoll) phonePoll = setTimeout(pollPhone, 1000);
 }
 
 async function pollPhone() {
   const run = currentRun();
   try {
-    if (!activePhoneStates.has(run?.phone?.status) || busy || archiveBusy) return;
+    if (!phoneNeedsUpdate(run?.phone) || busy || archiveBusy) return;
     const updated = await request("status", {id: run.id});
     if (busy || archiveBusy || currentRun() !== run || updated.id !== run.id) return;
     results.set("timestral", {...updated, chat: run.chat});
@@ -642,14 +727,22 @@ function render() {
   const locked = Boolean(busy) || archiveBusy;
   const state = forecastStage(run);
   const inCall = activePhoneStates.has(run?.phone?.status);
-  const displayHour = clock(hour());
+  const preview = activePreview(run);
+  const displayHour = clock(preview?.hour ?? hour());
+  const previewLabel = el("preview-label");
+  previewLabel.hidden = !preview;
+  if (preview) previewLabel.textContent = `Outage preview · L${line()} open`;
   el("grid-time").textContent = displayHour;
   el("grid-time").dateTime = displayHour;
-  el("live-hour").setAttribute("aria-valuetext", displayHour);
+  el("grid-time").setAttribute("aria-label", preview ? "Outage preview time" : "Simulated time");
+  el("live-hour").setAttribute("aria-valuetext", clock(hour()));
   el("live-line").disabled = !topologyReady || locked || starting || inCall;
   el("live-hour").disabled = locked || starting || inCall;
-  el("start-live").disabled = !topologyReady || starting || locked || inCall;
-  el("start-phone").disabled = el("start-live").disabled;
+  const startDisabled = !topologyReady || starting || locked || inCall;
+  el("start-live").disabled = startDisabled;
+  const phoneStart = el("start-with-phone");
+  phoneStart.disabled = startDisabled;
+  phoneStart.textContent = busy === "call" ? "Calling…" : preparingPhoneRun ? "Preparing call…" : "Run with phone call";
   const retryLabel = errors.size === 1
     ? "Retry " + (errors.has("timestral") ? "Timestral" : "persistence")
     : "Retry comparison";
@@ -664,10 +757,10 @@ function render() {
   showMap(run, state);
   showChat(run);
   showPhoneStatus(run);
+  showDelayComparison(run);
   el("operator-question").disabled = locked || !waiting;
   el("send-question").disabled = locked || !waiting;
   el("operator-zone").hidden = !waiting;
-  el("call-operator").disabled = locked || starting || !waiting || Boolean(run?.phone);
   for (const choice of ["postpone", "proceed"]) {
     const button = el("choice-" + choice);
     button.disabled = locked || inCall || !waiting;
@@ -691,6 +784,9 @@ function resetSelection() {
   errors.clear();
   loading.clear();
   streamDraft = null;
+  assessmentActivity = null;
+  dismissedPreview = null;
+  preparingPhoneRun = false;
   pendingQuestion = "";
   archiveMessage = "";
   el("operator-question").value = "";
@@ -698,11 +794,12 @@ function resetSelection() {
   actionFailed = false;
 }
 
-async function startComparison(withCall = false) {
+async function startComparison(withPhone = false) {
   if (!topologyReady || busy || archiveBusy || loading.size || activePhoneStates.has(currentRun()?.phone?.status)) return;
-  const retry = errors.size > 0;
+  const retry = !withPhone && errors.size > 0;
   const targets = retry ? [...errors.keys()] : modes;
   if (!retry) resetSelection();
+  preparingPhoneRun = withPhone;
   const version = selection;
   const lineId = line();
   const selectedHour = hour();
@@ -710,15 +807,21 @@ async function startComparison(withCall = false) {
     loading.add(name);
     errors.delete(name);
   }
+  if (targets.includes("timestral")) assessmentActivity = [];
   render();
   await Promise.all(targets.map(async (name) => {
     try {
       const matches = (run) => run?.line_id === lineId && run.hour === selectedHour && run.mode === name && Boolean(run.id);
-      const run = await request("start", {line_id: lineId, hour: selectedHour, mode: name, ...(withCall && name === "timestral" ? {call: true} : {})}, (event) => {
+      const run = await request("start", {
+        line_id: lineId, hour: selectedHour, mode: name, ...(withPhone && name === "timestral" ? {call: true} : {}),
+      }, (event) => {
         if (version !== selection) return;
         if (event.type === "assessment" && matches(event.data) && usableAssessment(event.data)) {
           results.set(name, event.data);
           render();
+        } else if (event.type === "activity" && name === "timestral" && Array.isArray(event.data)) {
+          assessmentActivity = event.data;
+          showChat(currentRun());
         } else if (event.type === "text" && name === "timestral" && typeof event.text === "string") {
           streamDraft = event.text;
           renderStreamDraft();
@@ -744,9 +847,22 @@ async function startComparison(withCall = false) {
       }
     } finally {
       if (version === selection) {
-        if (name === "timestral") streamDraft = null;
+        if (name === "timestral") {
+          streamDraft = null;
+          if (currentRun() || !assessmentActivity?.length) assessmentActivity = null;
+          preparingPhoneRun = false;
+        }
         loading.delete(name);
-        render();
+        const run = currentRun();
+        if (withPhone && name === "timestral" && !run?.phone && canDecide(run)) {
+          await act("call", {id: run.id});
+        } else {
+          if (withPhone && name === "timestral" && !run?.phone) {
+            statusMessage = "Phone call skipped. Check the Timestral result before trying again.";
+            actionFailed = true;
+          }
+          render();
+        }
       }
     }
   }));
@@ -755,7 +871,7 @@ async function startComparison(withCall = false) {
 async function act(type, data) {
   const current = currentRun();
   if (busy || archiveBusy || !canDecide(current)) return;
-  if (type === "call" && (loading.size || current.phone)) return;
+  if (type === "call" && current.phone) return;
   if (type === "decision" && activePhoneStates.has(current.phone?.status)) return;
   busy = type;
   actionFailed = false;
@@ -818,19 +934,16 @@ function saveSelection() {
 el("live-line").addEventListener("change", () => { changeSelection(); saveSelection(); });
 el("live-hour").addEventListener("input", changeSelection);
 el("live-hour").addEventListener("change", saveSelection);
+el("toggle-delay-preview").addEventListener("click", () => {
+  const run = currentRun();
+  dismissedPreview = activePreview(run) ? previewKey(run) : null;
+  render();
+});
 el("start-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  startComparison();
+  startComparison(event.submitter?.id === "start-with-phone");
 });
 el("retry-archive").addEventListener("click", retryArchives);
-// The server dials when the Mistral recommendation arrives; the run then carries the call's status.
-el("start-phone").addEventListener("click", () => startComparison(true));
-fetch("/config", {cache: "no-store"}).then((reply) => reply.json()).then((config) => {
-  el("start-phone").hidden = !config.phone;
-}).catch(() => {});
-el("call-operator").addEventListener("click", () => {
-  if (currentRun()) act("call", {id: currentRun().id});
-});
 el("question-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const message = el("operator-question").value.trim();
