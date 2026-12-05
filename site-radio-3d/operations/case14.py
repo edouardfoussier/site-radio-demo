@@ -1,11 +1,15 @@
-"""Read the two filmed case14 maintenance decisions from ClickHouse."""
+"""Show the archived Case 14 runs, or the public demo guide when they are unavailable."""
 from base64 import b64encode
 from http.client import HTTPConnection, HTTPException, HTTPSConnection
 from ipaddress import ip_address
 import json
 from math import isfinite
 import os
+from pathlib import Path
+import re
 from urllib.parse import urlencode, urlsplit
+
+DEMO_GUIDE = Path(__file__).resolve().parents[2] / "docs/demo-case14/pitch-3-min.md"
 
 # These runs belong to one Langfuse project. Bind each trace to its archived run.
 PROJECT_URL = "https://cloud.langfuse.com/project/cmxacur390aqxad0j545yb8p0"
@@ -122,12 +126,32 @@ def summarize(row):
     }
 
 
+def read_demo_guide():
+    try:
+        pitch = DEMO_GUIDE.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise Case14Error(500, "The public demo guide could not be read.") from exc
+    examples = []
+    for line_id in (19, 12):
+        paragraph = re.search(
+            rf"^<!-- case14-line-{line_id} -->\n([^\n]+)\n<!-- /case14-line -->$", pitch, re.MULTILINE)
+        if paragraph is None:
+            raise Case14Error(500, "A scenario is missing from the public demo guide.")
+        examples.append({"line_id": line_id, "summary": paragraph[1]})
+    return {"source": "demo-guide", "examples": examples}
+
+
 def read_runs():
     try:
         rows = query_runs()
-        by_id = {row["run_id"]: row for row in rows}
-        if len(rows) != len(RUNS) or by_id.keys() != RUNS.keys():
-            raise Case14Error(502, "Both recorded case14 runs must be available in the configured database.")
-        return {"source": "ClickHouse", "runs": [summarize(by_id[run_id]) for run_id in RUNS]}
+        if rows:
+            by_id = {row["run_id"]: row for row in rows}
+            if len(rows) != len(RUNS) or by_id.keys() != RUNS.keys():
+                raise ValueError("Unexpected ClickHouse run identities")
+            return {"source": "ClickHouse", "runs": [summarize(by_id[run_id]) for run_id in RUNS]}
+    except Case14Error:
+        # Connection errors and missing credentials leave the public guide available.
+        return read_demo_guide()
     except (KeyError, TypeError, ValueError, StopIteration, AttributeError) as exc:
         raise Case14Error(502, "ClickHouse returned an incomplete or inconsistent case14 archive.") from exc
+    return read_demo_guide()

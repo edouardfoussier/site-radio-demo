@@ -10,6 +10,18 @@ Site Radio helps a grid operator decide whether a power line can come out of ser
 - [Recorded grid animation](docs/demo-case14/reseau-case14-3d.mp4)
 - [Grid2Op backtest](docs/demo-case14/captures/02-backtest-grid2op.png) and [ERCOT demand backtest](docs/demo-case14/captures/01-backtest-ercot.png)
 
+## Replay the maintenance decisions
+
+From the repository root, start a local server with Python 3.11 or 3.12:
+
+```sh
+python3 site-radio-3d/operations/server.py --port 8769
+```
+
+Open [Line 19 at 18:00](http://127.0.0.1:8769/case14#ligne-19) or [Line 12 at 06:00](http://127.0.0.1:8769/case14#ligne-12). On a fresh checkout the page shows the English walkthrough from the published demo pitch. It works with the Python standard library and no accounts. With access to the team's ClickHouse archive, the same page shows the recorded charts and decision logs. Opening a private Langfuse trace requires your own account with access to the project.
+
+If the server is already running on another port, open `/case14` on that port. The live console instructions below use port 8768.
+
 ## Architecture and data flow
 
 [![Case 14 workflow. Timestral and a persistence baseline forecast the same maintenance window. Grid2Op estimates peak loading, Mistral recommends an action, and the operator decides. ClickHouse stores the run for replay and Langfuse traces each step.](docs/demo-case14/case14-workflow-en.svg)](docs/demo-case14/case14-workflow-en.svg)

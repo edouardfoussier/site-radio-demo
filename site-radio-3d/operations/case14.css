@@ -62,6 +62,8 @@
 .peak.excess .peak-fill { background: var(--risk); }
 .peak.excess .peak-value { color: var(--risk); }
 .case14 .replay-note { margin-top: 15px; }
+#demo-guide h2 { margin: 8px 0; }
+#demo-guide p { max-width: 75ch; }
 .journal { margin: 12px 0; display: grid; }
 .journal > div { padding: 7px 0; border-top: 1px solid var(--border); }
 .journal dt { color: var(--faint); font-size: 12px; }

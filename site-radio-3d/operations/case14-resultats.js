@@ -72,7 +72,19 @@ function element(tag, text) {
 
 async function showGrid() {
   try {
-    const {runs} = await getJSON("/api/case14/runs");
+    const {runs, source, examples} = await getJSON("/api/case14/runs");
+    if (source === "demo-guide") {
+      for (const example of examples) {
+        const card = element("article", "");
+        card.className = "run-card";
+        const link = element("a", "Read the line " + example.line_id + " walkthrough ↗");
+        link.href = "/case14#ligne-" + example.line_id;
+        card.append(link);
+        el("grid-runs").append(card);
+      }
+      el("grid-status").textContent = "The two cases below are from the published demo walkthrough.";
+      return;
+    }
     for (const run of runs) {
       const card = document.createElement("article");
       const replay = run.peaks_pct.replay;
@@ -98,7 +110,7 @@ async function showGrid() {
     }
     el("grid-status").hidden = true;
   } catch {
-    el("grid-status").textContent = "The ClickHouse run records are temporarily unavailable. Reload the page to try again.";
+    el("grid-status").textContent = "The maintenance decisions are temporarily unavailable. Reload the page to try again.";
   }
 }
 

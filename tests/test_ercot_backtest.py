@@ -17,7 +17,7 @@ def test_result_matches_archived_targets_and_ignores_partial_cloud_copy(monkeypa
     points = ercot_backtest.local_points(meter)
     rows = [dict(p, threshold_mw=meter["q90"]) for p in points]
     client = Mock()
-    monkeypatch.setattr(ercot_backtest.Store, "from_env", lambda: client)
+    monkeypatch.setattr("benchmarks.power_grid.clickhouse.Store.from_env", lambda: client)
     for data, source in ((rows[:-1], "local"), (rows, "clickhouse")):
         client._query.return_value = b"\n".join(json.dumps(r).encode() for r in data)
         result = ercot_backtest.backtest(meter)

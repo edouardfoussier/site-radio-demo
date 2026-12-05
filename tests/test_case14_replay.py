@@ -94,15 +94,24 @@ def test_incomplete_or_mismatched_archives_never_become_replay_data(monkeypatch,
     assert error.value.status == 502
 
 
-def test_unconfigured_clickhouse_reports_unavailable_without_leaking_settings(monkeypatch):
+def test_fresh_clone_only_returns_the_two_public_pitch_paragraphs(monkeypatch):
     monkeypatch.delenv("CLICKHOUSE_HOST", raising=False)
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
     monkeypatch.setenv("CLICKHOUSE_PASSWORD", "test-only-private-marker")
 
-    with pytest.raises(case14.Case14Error) as error:
-        case14.read_runs()
+    result = case14.read_runs()
+    pitch_lines = case14.DEMO_GUIDE.read_text(encoding="utf-8").splitlines()
+    expected = [next(text for text in pitch_lines if text.startswith(prefix))
+                for prefix in ("Look at line nineteen.", "Now take line twelve.")]
+    assert result == {"source": "demo-guide", "examples": [
+        {"line_id": 19, "summary": expected[0]}, {"line_id": 12, "summary": expected[1]}]}
+    assert "test-only-private-marker" not in json.dumps(result)
 
-    assert error.value.status == 503
-    assert "test-only-private-marker" not in str(error.value)
+
+def test_empty_clickhouse_archive_returns_public_guide(monkeypatch):
+    monkeypatch.setattr(case14, "query_runs", lambda: [])
+    assert case14.read_runs()["source"] == "demo-guide"
 
 
 def test_read_only_request_decodes_clickhouse_wire_format_without_exposing_credentials(monkeypatch, rows):
@@ -131,21 +140,22 @@ def test_read_only_request_decodes_clickhouse_wire_format_without_exposing_crede
     connection.close.assert_called_once_with()
 
 
-def test_clickhouse_error_body_stays_on_the_server(monkeypatch):
+@pytest.mark.parametrize("failure", ["denied", "unreachable"])
+def test_unavailable_clickhouse_shows_public_guide_without_exposing_errors(monkeypatch, failure):
     transport = Mock()
     connection = transport.return_value
     response = connection.getresponse.return_value
     response.status = 403
     response.read.return_value = b"private-upstream-error-with-connection-details"
+    if failure == "unreachable":
+        connection.request.side_effect = TimeoutError("private-upstream-error")
     monkeypatch.setattr(case14, "HTTPSConnection", transport)
     monkeypatch.setenv("CLICKHOUSE_HOST", "db.example.invalid")
     monkeypatch.setenv("CLICKHOUSE_PORT", "443")
     monkeypatch.setenv("CLICKHOUSE_PASSWORD", "test-only-private-marker")
 
-    with pytest.raises(case14.Case14Error) as error:
-        case14.read_runs()
-
-    assert error.value.status == 502
-    assert "private-upstream-error" not in str(error.value)
-    assert "test-only-private-marker" not in str(error.value)
+    result = case14.read_runs()
+    assert result["source"] == "demo-guide"
+    assert "private-upstream-error" not in json.dumps(result)
+    assert "test-only-private-marker" not in json.dumps(result)
     connection.close.assert_called_once_with()

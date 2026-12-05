@@ -6,7 +6,7 @@ const percent = new Intl.NumberFormat("en-US", {
   style: "percent",
 });
 const pct = (value) => percent.format(value / 100);
-let runs = [];
+let replay;
 
 function showPeaks(peaks) {
   const views = [
@@ -16,7 +16,7 @@ function showPeaks(peaks) {
     ["Outage replay · actual readings", peaks.replay],
   ];
   // Both panels use the same scale so switching lines preserves the visual comparison.
-  const maxPeak = Math.max(...runs.flatMap((run) => Object.values(run.peaks_pct)));
+  const maxPeak = Math.max(...replay.runs.flatMap((run) => Object.values(run.peaks_pct)));
   const scaleMax = Math.max(125, Math.ceil(maxPeak / 25) * 25);
   byId("case14-run").style.setProperty("--limit", (100 / scaleMax * 100) + "%");
   byId("peaks").replaceChildren();
@@ -46,12 +46,26 @@ function showPeaks(peaks) {
 function showRun() {
   const selectedLine = location.hash === "#ligne-12" ? 12 : 19;
   byId("open-simulation").hash = "ligne-" + selectedLine;
-  if (!runs.length) return;
-  const run = runs.find((item) => location.hash === "#ligne-" + item.line_id) || runs[0];
+  if (!replay) return;
   for (const link of byId("switcher").querySelectorAll("a")) {
-    if (link.hash === "#ligne-" + run.line_id) link.setAttribute("aria-current", "true");
+    if (link.hash === "#ligne-" + selectedLine) link.setAttribute("aria-current", "true");
     else link.removeAttribute("aria-current");
   }
+  const guide = replay.source === "demo-guide";
+  byId("state").hidden = true;
+  byId("switcher").hidden = false;
+  byId("demo-guide").hidden = !guide;
+  byId("case14-run").hidden = guide;
+  byId("replay-source").textContent = guide ? "Published demo walkthrough" : "Read-only replay";
+  if (guide) {
+    const example = replay.examples.find((item) => item.line_id === selectedLine);
+    const evening = selectedLine === 19;
+    byId("guide-request").textContent = `Line ${selectedLine} · ${evening ? "18:00" : "06:00"} simulated time · 2 h maintenance window`;
+    byId("guide-title").textContent = evening ? "Postpone the outage" : "Approve the outage";
+    byId("guide-summary").textContent = example.summary;
+    return;
+  }
+  const run = replay.runs.find((item) => item.line_id === selectedLine);
   const minutes = run.intervals * run.step_minutes;
   const duration = minutes % 60 === 0 ? (minutes / 60) + " h" : minutes + " min";
   // These are simulated local clock readings. Converting to the viewer's time zone would change them.
@@ -91,27 +105,32 @@ function showRun() {
   }
   byId("trace").href = run.trace_url;
   byId("run-id").textContent = "Run " + run.run_id;
-  byId("state").hidden = true;
-  byId("switcher").hidden = false;
-  byId("case14-run").hidden = false;
 }
 
 async function loadRuns() {
   byId("retry").hidden = true;
-  byId("state-message").textContent = "Loading both runs from ClickHouse…";
+  byId("state-message").textContent = "Loading the maintenance scenarios…";
   try {
     const response = await fetch("/api/case14/runs", {cache: "no-store"});
     if (!response.ok) throw new Error("runs unavailable");
     const data = await response.json();
-    if (!Array.isArray(data.runs) || data.runs.length !== 2) throw new Error("incomplete replay");
-    runs = data.runs;
+    const guide = data.source === "demo-guide";
+    const records = guide ? data.examples : data.runs;
+    if ((!guide && data.source !== "ClickHouse") || !Array.isArray(records) || records.length !== 2 ||
+        ![19, 12].every(line => records.some(r => r?.line_id === line)) ||
+        (guide && !records.every(r => typeof r.summary === "string" && r.summary.trim()))) {
+      throw new Error("incomplete replay");
+    }
+    replay = data;
     showRun();
   } catch {
-    runs = [];
+    replay = null;
+    byId("demo-guide").hidden = true;
     byId("case14-run").hidden = true;
     byId("switcher").hidden = true;
     byId("state").hidden = false;
-    byId("state-message").textContent = "Could not load both runs. Check the server’s ClickHouse connection and try again.";
+    byId("replay-source").textContent = "Read-only replay";
+    byId("state-message").textContent = "Could not load both maintenance scenarios from the local demo server. Try again.";
     byId("retry").hidden = false;
   }
 }

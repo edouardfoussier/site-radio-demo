@@ -24,13 +24,17 @@ Demand tells us when pressure is building. To see where it goes, we use Grid2Op,
 
 *Show the two gauges and line 9. Frame the Mistral recommendation. Cut to the recorded line 19 replay.*
 
+<!-- case14-line-19 -->
 Look at line nineteen. If demand and generation stay at their latest readings, the busiest line reaches ninety-five and a half percent of its limit. That would give the crew a green light. With Timestral, line nine lights up. Its projected load reaches a hundred and thirty-nine percent. Mistral Large 4 recommends postponing the work, and line nineteen stays in service. We can check that decision afterward. When we replayed the proposed outage with the readings that followed, line nine reached a hundred and thirty-nine percent of its limit.
+<!-- /case14-line -->
 
 ### 2:06–2:33 · Why line 12 can go ahead
 
 *Switch to the recorded line 12 run. Show 81.1% forecast, the operator’s approval and 92.2% measured in the simulator.*
 
+<!-- case14-line-12 -->
 Now take line twelve. The forecast peak is eighty-one percent. The operator approves the work, and only then does the simulator open the line. The measured peak is ninety-two percent. Timestral underestimated the peak here. We can see by how much, and verify that the grid stayed within its limit throughout the two hours.
+<!-- /case14-line -->
 
 ### 2:33–3:00 · What the next shift can verify
 

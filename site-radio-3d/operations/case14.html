@@ -19,7 +19,7 @@
   <main class="workspace">
     <div class="page-heading">
       <div>
-        <p class="eyebrow">Read-only replay</p>
+        <p class="eyebrow" id="replay-source" aria-live="polite">Read-only replay</p>
         <h1>Maintenance decisions</h1>
       </div>
       <nav id="switcher" aria-label="Choose a maintenance request" hidden>
@@ -29,9 +29,16 @@
     </div>
 
     <div id="state" class="state" role="status">
-      <span id="state-message">Loading both runs from ClickHouse…</span>
+      <span id="state-message">Loading the maintenance scenarios…</span>
       <button id="retry" type="button" hidden>Try again</button>
     </div>
+
+    <article id="demo-guide" class="panel" hidden aria-labelledby="guide-title">
+      <p class="eyebrow" id="guide-request"></p>
+      <h2 id="guide-title" aria-live="polite"></h2>
+      <p id="guide-summary"></p>
+      <p class="replay-note">This walkthrough comes from the published demo. Connect the local server to the team’s ClickHouse archive to see the full decision log and trace link.</p>
+    </article>
 
     <article id="case14-run" hidden aria-labelledby="decision">
       <header class="verdict">
@@ -64,7 +71,8 @@
             <div><dt>Operator approval</dt><dd id="approval"></dd></div>
             <div><dt>Grid2Op outcome</dt><dd id="outcome"></dd></div>
           </dl>
-          <a id="trace" class="trace-link" target="_blank" rel="noopener noreferrer">Open Langfuse trace <span aria-hidden="true">↗</span></a>
+          <a id="trace" class="trace-link" target="_blank" rel="noopener noreferrer" aria-describedby="trace-access">Open Langfuse trace <span aria-hidden="true">↗</span></a>
+          <p id="trace-access" class="panel-subtitle">Viewing this private trace requires access to the team’s Langfuse project.</p>
         </section>
       </div>
       <footer class="source"><span>ClickHouse archive</span><code id="run-id"></code></footer>

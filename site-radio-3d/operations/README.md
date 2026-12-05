@@ -106,14 +106,11 @@ Les copies locales survivent au redémarrage dans `runs/power-grid/clickhouse/`.
 site-radio-3d/operations/.venv/bin/python -m benchmarks.power_grid.runs put runs/power-grid/clickhouse/
 ```
 
-## Revoir les deux décisions de maintenance enregistrées
+## Replay the two Case 14 maintenance decisions
 
-Le tableau de bord propose aussi un rejeu en lecture seule des deux demandes de maintenance enregistrées sur le réseau simulé Grid2Op. Le serveur lit les runs dans `default.grid_runs` et le navigateur reçoit les résultats de la décision. Les courbes de température de Site Radio appartiennent à sa simulation de centre de calcul.
+From the repository root, run `python3 site-radio-3d/operations/server.py --port 8769` and open [Maintenance decisions](http://127.0.0.1:8769/case14) on the same computer. Use Python 3.11 or 3.12. The English walkthrough works offline and draws on the team's published pitch.
 
-Dans **ClickHouse Cloud → Connect → HTTPS**, récupère l’hôte et le port du service. Configure `CLICKHOUSE_HOST`, `CLICKHOUSE_PORT`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` et `CLICKHOUSE_DATABASE` dans l’environnement du serveur ou dans le fichier local ignoré `site-radio-3d/operations/.env`. Le compte SQL du rejeu a besoin de `SELECT` sur `default.grid_runs`. La démo de l’équipe utilise le port TLS 443.
+1. Choose [Line 19 at 18:00](http://127.0.0.1:8769/case14#ligne-19) to see why the operator postponed maintenance.
+2. Choose [Line 12 at 06:00](http://127.0.0.1:8769/case14#ligne-12) to see why the operator approved the outage and what the simulator measured.
 
-1. Démarre le serveur avec la commande ci-dessus. Ouvre la [vue des runs enregistrés](http://127.0.0.1:8765/case14).
-2. Sur la [ligne 19](http://127.0.0.1:8765/case14#ligne-19), compare le pic prévu par persistance au pic prévu avec Timestral, puis ouvre la trace de la décision de report.
-3. Sélectionne la [ligne 12](http://127.0.0.1:8765/case14#ligne-12). Le run enregistré contient la validation humaine, une manœuvre et 24 pas de simulation. Dans sa trace Langfuse, ouvre `human-approval` puis `simulate-approved-outage`.
-
-Connecte le navigateur au projet Langfuse de l’équipe avant la prise pour ouvrir les deux traces privées. Le rejeu utilise l’accord déjà enregistré.
+For the detailed decision log, use **Connect → HTTPS** in ClickHouse Cloud. Configure `CLICKHOUSE_HOST`, `CLICKHOUSE_PORT`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` and `CLICKHOUSE_DATABASE` in the server environment or in the ignored `site-radio-3d/operations/.env` file with the console dependencies installed. The SQL account needs `SELECT` on `grid_runs` in that database. The private trace link in each decision log opens Langfuse. Sign in with an account that belongs to the team project.

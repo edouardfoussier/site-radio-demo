@@ -4,11 +4,6 @@ import json
 from math import isfinite
 from statistics import mean
 
-import requests
-
-from benchmarks.power_grid.clickhouse import Store
-
-
 QUERY = """
 SELECT target_time AS time, observed_mw AS observed, timestral_mw AS timestral,
        persistence_mw AS persistence, threshold_mw
@@ -43,6 +38,8 @@ def backtest(meter):
         raise ValueError("No matching hourly forecasts in the ERCOT evaluation window")
     source = "local"
     try:
+        from benchmarks.power_grid.clickhouse import Store
+
         rows = [json.loads(row) for row in Store.from_env()._query(QUERY).splitlines()]
         # A partial upload must never be scored or shown as a full six-day test.
         if ([r["time"] for r in rows] == [p["time"] for p in points]
@@ -50,7 +47,10 @@ def backtest(meter):
                 and all(isfinite(r[key]) for r in rows for key in ("observed", "timestral", "persistence"))):
             points = [{k: row[k] for k in ("time", "observed", "timestral", "persistence")} for row in rows]
             source = "clickhouse"
-    except (OSError, ValueError, TypeError, KeyError, RuntimeError, requests.RequestException):
+    except ModuleNotFoundError as exc:
+        if exc.name != "requests":
+            raise
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError):
         pass  # The response exposes the provenance of the complete local fallback.
 
     scores = {}
