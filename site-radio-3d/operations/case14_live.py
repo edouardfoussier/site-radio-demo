@@ -242,6 +242,7 @@ class Consultation:
         self.trace_url = None
         self.assessment = self.recommendation = self.choice = self.outcome = None
         self.phone = None
+        self.focus = None  # minutes of the window the operator last asked about on the call
         self.decision_channel = None
         self.chat = []
         self.queue = ArchiveQueue(self.id, store)
@@ -252,7 +253,7 @@ class Consultation:
                 "assessment": self.assessment, "recommendation": self.recommendation, "choice": self.choice,
                 "outcome": self.outcome, "chat": list(self.chat), "trace_url": self.trace_url,
                 "phone": self.phone.view() if self.phone else None, "decision_channel": self.decision_channel,
-                "session_active": True, **self.queue.status()}
+                "focus": self.focus, "session_active": True, **self.queue.status()}
 
     def archive(self, step, payload):
         """One immutable event per interaction. Keep the same event for retries after a database failure."""

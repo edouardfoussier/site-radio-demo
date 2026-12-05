@@ -245,8 +245,34 @@ CASE14_CALL_PROMPT = (
     "has clearly chosen it: approving or proceeding with the outage, or postponing the maintenance, or "
     "plainly accepting your recommendation. A question, a doubt, a bare refusal or an unclear sentence "
     "is not a decision: leave decision null, answer, and ask whether they approve the outage or postpone it. "
-    "Never choose for the operator."
+    "Never choose for the operator. The assessment covers the next two hours only; observation.horizons "
+    "gives the peak loading over the first 30, 60, 90 and 120 minutes. When observation.requested_horizon "
+    "is present the operator asked about that part of the window: state its median and prudent peak "
+    "loading in percent exactly as given and name the most loaded line; the dashboard shows the same numbers."
 )
+HORIZON_WORDS = [  # checked in order: "an hour and a half" must not be heard as "an hour"
+    (90, r"hour and a half|one and a half hours?|1\.5 hours?|\b90 minutes|ninety minutes"),
+    (30, r"half an hour|half hour|\b30 minutes|thirty minutes"),
+    (120, r"\b(two|2) hours?|\b120 minutes|whole window|full window|entire window"),
+    (60, r"\b(one|1|an|next|first) hour\b|\b60 minutes|sixty minutes"),
+]
+
+
+def horizon_asked(speech):
+    """Minutes of the window an operator's sentence asks about, or None."""
+    text = speech.lower()
+    return next((minutes for minutes, pattern in HORIZON_WORDS if re.search(pattern, text)), None)
+
+
+def horizon_sentence(row):
+    """The horizon's numbers as the agent says them when the model is unavailable."""
+    span = {30: "thirty minutes", 60: "hour", 90: "ninety minutes", 120: "two hours"}[row["minutes"]]
+    text = f"Over the next {span}, the median forecast peaks at {row['peak_pct']:.1f} percent on line {row['critical_line']}"
+    if row.get("stressed_peak_pct") is not None:
+        text += f", and the prudent scenario at {row['stressed_peak_pct']:.1f} percent"
+    return text + ". Do you approve the outage or postpone the maintenance?"
+
+
 CASE14_CHOICES = [
     ("proceed", "Approve the outage", {"proceed", "approve", "approve the outage", "go ahead", "proceed with the outage",
                                        "proceed with the simulated outage", "option one", "option 1", "one", "1"}),
@@ -325,6 +351,14 @@ class Case14Phone(PhoneApproval):
             return next(o["key"] for o in approval.options if o["recommended"]), None
         say = "Tell me whether you approve the outage or postpone the maintenance, or ask me about the forecast."
         decision = None
+        observation = self.run.assessment
+        minutes = horizon_asked(speech)
+        row = next((h for h in observation.get("horizons") or [] if h["minutes"] == minutes), None)
+        if row:
+            # The dashboard switches to the same part of the window while the agent reads its numbers.
+            self.run.focus = minutes
+            observation = dict(observation, requested_horizon=row)
+            say = horizon_sentence(row)
         if speech and mistral_available():
             try:
                 if self.caller is None:
@@ -335,7 +369,7 @@ class Case14Phone(PhoneApproval):
                     trace_context=self.run.trace_context, name="case14-phone-question", as_type="generation",
                     model=MODEL, input=speech,
                 ) as span:
-                    say, decision = self.caller.reply(self.phone_briefing(approval), self.run.assessment,
+                    say, decision = self.caller.reply(self.phone_briefing(approval), observation,
                                                       approval.options, approval.dialogue[-8:], speech)
                     span.update(output={"say": say, "decision": decision})
                 self.run.client.flush()

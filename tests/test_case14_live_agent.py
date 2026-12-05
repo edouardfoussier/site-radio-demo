@@ -197,6 +197,22 @@ def test_case14_calls_on_request_and_takes_the_decision_on_the_call(app, monkeyp
             assert post("status", {"id": run["id"]})["status"] == "pending"
             simulate.assert_not_called()
 
+            # A question about part of the window switches the dashboard to that horizon's numbers.
+            consult.assessment["horizons"] = [
+                {"minutes": 60, "peak_pct": 121.5, "critical_line": 9, "grid_failure": False, "stressed_peak_pct": 127.0},
+                {"minutes": 120, "peak_pct": 138.9, "critical_line": 9, "grid_failure": False, "stressed_peak_pct": 141.3}]
+            assert post("status", {"id": run["id"]})["focus"] is None
+            callback("/phone/answer?" + query, {"SpeechResult": "What is the forecast for one hour?"})
+            assert consult.phone.caller.reply.call_args.args[1]["requested_horizon"]["peak_pct"] == 121.5
+            assert post("status", {"id": run["id"]})["focus"] == 60
+            callback("/phone/answer?" + query, {"SpeechResult": "And for 2 hours?"})
+            assert post("status", {"id": run["id"]})["focus"] == 120
+            callback("/phone/answer?" + query, {"SpeechResult": "And for five hours?"})
+            assert post("status", {"id": run["id"]})["focus"] == 120 and "requested_horizon" not in consult.phone.caller.reply.call_args.args[1]
+            assert server.horizon_sentence(consult.assessment["horizons"][0]).startswith(
+                "Over the next hour, the median forecast peaks at 121.5 percent on line 9, and the prudent scenario at 127.0 percent.")
+            simulate.assert_not_called()
+
             # A spoken decision is simulated at once, without a click on the dashboard.
             assert "maintenance is postponed" in callback("/phone/answer?" + query, {"SpeechResult": "Postpone."})
             simulate.assert_called_once_with(4, "postpone", 21)
