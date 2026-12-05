@@ -29,6 +29,12 @@ def test_persistence_never_calls_timestral_and_keeps_each_last_observation(monke
     assert evidence['verdict'] == 'go'
     assert evidence['stressed_peak_pct'] is None
     assert evidence['stressed_critical_line'] is None
+    # The same simulation answers questions about the first 30, 60, 90 and 120 minutes of the window.
+    horizons = evidence['horizons']
+    assert [h['minutes'] for h in horizons] == [30, 60, 90, 120]
+    assert [h['peak_pct'] for h in horizons] == sorted(h['peak_pct'] for h in horizons)
+    assert horizons[-1]['peak_pct'] == evidence['peak_pct'] and horizons[-1]['critical_line'] == evidence['critical_line']
+    assert 'stressed_peak_pct' not in horizons[0] and len(archive['outage_views']['unchanged']['steps']) == 24
 
 
 def test_timestral_uses_the_same_cutoff_and_archives_the_model_response(monkeypatch):

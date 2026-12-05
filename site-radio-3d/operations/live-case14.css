@@ -452,3 +452,9 @@ button.primary:disabled { background: rgba(149, 236, 208, 0.25); color: rgba(235
   .stream-cursor { animation: none; }
   .grid-flow { display: none; }
 }
+
+.horizon-tag {
+  margin-left: auto; padding: 1px 7px; white-space: nowrap; flex: none; border: 1px solid #e0b25c; border-radius: 999px;
+  color: #f3d08a; font: 600 10px/1.5 var(--mono); letter-spacing: .04em;
+}
+.horizon-tag[hidden] { display: none; }

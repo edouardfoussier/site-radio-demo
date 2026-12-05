@@ -71,6 +71,34 @@ def _persistence(world, line_id, cutoff):
     return view, record, {'point': round(sum(load_path[-1]), 2)}
 
 
+HORIZON_MINUTES = (30, 60, 90, 120)
+
+
+def _horizons(primary, stressed, step_minutes):
+    """Peak loading over the first 30, 60, 90 and 120 minutes of the window, from the same simulation."""
+    def peak(view, count):
+        steps = (view or {}).get('steps') or []
+        seen = [s for s in steps[:count] if s['max_loading_ratio'] is not None]
+        if not seen:
+            return None, None, None
+        worst = max(seen, key=lambda s: s['max_loading_ratio'])
+        return _percent(worst['max_loading_ratio']), worst['most_loaded_line'], len(steps) < count
+
+    rows = []
+    for minutes in HORIZON_MINUTES:
+        count = minutes // step_minutes
+        if minutes % step_minutes or count > primary['intervals']:
+            continue
+        pct, line, failed = peak(primary, count)
+        if pct is None:
+            continue
+        row = {'minutes': minutes, 'peak_pct': pct, 'critical_line': line, 'grid_failure': failed}
+        if stressed:
+            row['stressed_peak_pct'], row['stressed_critical_line'], row['stressed_grid_failure'] = peak(stressed, count)
+        rows.append(row)
+    return rows
+
+
 def assess_request(line_id, mode, hour=None):
     """Provide pre-decision evidence and the complete forecast for archival.
 
@@ -108,6 +136,7 @@ def assess_request(line_id, mode, hour=None):
         'stressed_overloaded_lines': stressed['overloaded_lines'] if stressed else [],
         'grid_failure': primary['grid_failure'], 'stressed_grid_failure': stressed['grid_failure'] if stressed else None,
         'series_count': len(record['series']), 'total_load_mw_at_end': load_at_end,
+        'horizons': _horizons(primary, stressed, record['step_minutes']),
     }
     return evidence, {'seed': SEED, 'scenario': SCENARIO, 'start': world.start, 'initial': initial,
                       'forecasts': [record], 'outage_views': views}

@@ -427,7 +427,17 @@ function showAlert(run, state) {
 }
 
 function showComparison() {
-  const assessments = modes.map((name) => results.get(name)?.assessment);
+  // On a call, a question about part of the window switches the panel to that horizon's numbers.
+  const focus = results.get("timestral")?.focus;
+  const span = {30: "+30 min", 60: "+1 h", 90: "+90 min", 120: "+2 h"}[focus];
+  const assessments = modes.map((name) => {
+    const a = results.get(name)?.assessment;
+    const row = span && a?.horizons?.find((h) => h.minutes === focus);
+    return row ? {...a, peak_pct: row.peak_pct, stressed_peak_pct: row.stressed_peak_pct ?? a.stressed_peak_pct} : a;
+  });
+  const shown = Boolean(span) && assessments.some((a, index) => a && a !== results.get(modes[index])?.assessment);
+  el("horizon-tag").hidden = !shown;
+  el("horizon-tag").textContent = shown ? span : "";
   const peaks = assessments.map((a) => a?.peak_pct).filter(Number.isFinite);
   const max = Math.max(150, ...peaks.map((peak) => Math.ceil(peak / 25) * 25));
   document.querySelector(".compare-panel").style.setProperty("--threshold", (100 / max * 100) + "%");
