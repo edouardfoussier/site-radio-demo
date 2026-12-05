@@ -18,12 +18,28 @@ window.Case14Scene = (() => {
   ];
   // Illustrative demand profile for the animation. Grid2Op determines which circuits are energized.
   const DAILY_LOAD = [
-    [0, .20], [4, .12], [7, .48], [9, .78], [12, .55],
-    [15, .65], [18, 1], [20, .87], [23, .28], [24, .20],
+    [0, .20], [4, .12], [7, .55], [9, .88], [12, .68],
+    [15, .77], [18, 1], [20, .87], [23, .28], [24, .20],
   ];
-  const MAX_PULSES = 6;
+  const MIN_PULSES = 2;
+  const MAX_PULSES = 12;
   const COLORS = {normal: 0x9caeab, requested: 0x55d1ff, safe: 0xa2e1c0,
     danger: 0xff663e, caution: 0xffc15c, observed: 0xaddaca, disconnected: 0x74828a};
+
+  function lineFlow(hour, lineId, risk) {
+    const next = DAILY_LOAD.findIndex(([time]) => time > hour);
+    const [fromHour, fromLoad] = DAILY_LOAD[next - 1];
+    const [toHour, toLoad] = DAILY_LOAD[next];
+    const demand = fromLoad + (toLoad - fromLoad) * (hour - fromHour) / (toHour - fromHour);
+    const lineFactor = .38 + ((lineId * 7 + 3) % 13) / 12 * .62;
+    const load = Math.max(demand * lineFactor, risk ? .80 + .16 * lineFactor : 0);
+    return {
+      load,
+      count: Math.round(MIN_PULSES + (MAX_PULSES - MIN_PULSES) * load),
+      speed: .85 + (7.4 - .85) * load,
+      strength: .53 + (.98 - .53) * load,
+    };
+  }
 
   function create(container, topology, {onUnavailable, onCrew} = {}) {
     const T = window.THREE;
@@ -249,7 +265,7 @@ window.Case14Scene = (() => {
         const stop = anchor.clone().addScaledVector(normal, .86).setY(0);
         circuits.set(edge.id,{group,material,glowMaterial,corona,band,anchor,stop,
           samples: curves[1].getSpacedPoints(48), length: curves[1].getLength(), energized: true, risk: null,
-          phase: 0, load: 0});
+          phase: 0});
       });
     }
     for (const {geometry,color,transforms} of batches.values()) {
@@ -315,8 +331,9 @@ window.Case14Scene = (() => {
           gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
       fragmentShader: `varying vec3 beam; varying float strength;
         void main() { float radius = length(gl_PointCoord - 0.5) * 2.0;
-          float halo = pow(max(1.0 - radius, 0.0), 2.2);
-          gl_FragColor = vec4(mix(beam, vec3(1.0), 0.3 * halo), halo * strength); }`,
+          float core = 1.0 - smoothstep(0.06, 0.42, radius);
+          float halo = pow(max(1.0 - radius, 0.0), 1.7);
+          gl_FragColor = vec4(mix(beam, vec3(1.0), 0.38 * core), max(core, 0.8 * halo) * strength); }`,
       transparent: true, depthWrite: false, blending: T.AdditiveBlending,
     }));
     flow.frustumCulled = false;
@@ -336,18 +353,15 @@ window.Case14Scene = (() => {
       for (const [id, circuit] of circuits) {
         if (!circuit.energized) continue;
         const color = flowColorsByRisk[circuit.risk ?? "normal"];
-        const load = circuit.load;
-        const count = 1 + Math.round((MAX_PULSES - 1) * load);
-        const speed = T.MathUtils.lerp(.65, 4.2, load);
+        const {load, count, speed, strength} = circuit.flow;
         circuit.phase = (circuit.phase + elapsed * speed / Math.max(circuit.length, 2)) % 1;
-        const size = T.MathUtils.lerp(8, 18, load) + (circuit.risk ? 4 : 0);
-        const strength = T.MathUtils.lerp(.29, .95, load);
+        const size = T.MathUtils.lerp(11, 19, load) + (circuit.risk ? 4 : 0);
         for (let i = 0; i < count; i++) {
           const progress = (circuit.phase + id * .13 + i / count) % 1;
           const span = (i % 2 ? 1 - progress : progress) * (circuit.samples.length - 1);
           const index = Math.min(Math.floor(span), circuit.samples.length - 2);
           flowPoint.lerpVectors(circuit.samples[index], circuit.samples[index + 1], span - index);
-          flowPositions.setXYZ(particle, flowPoint.x, flowPoint.y, flowPoint.z);
+          flowPositions.setXYZ(particle, flowPoint.x, flowPoint.y + .055, flowPoint.z);
           flowColors.setXYZ(particle, color.r, color.g, color.b);
           flowStyles.setXY(particle, size, strength);
           particle++;
@@ -525,10 +539,6 @@ window.Case14Scene = (() => {
       if (disposed || !view) return;
       setLighting(view.hour);
       const currentHour = lightingHour ?? 18;
-      const nextLoad = DAILY_LOAD.findIndex(([hour]) => hour > currentHour);
-      const [fromHour, fromLoad] = DAILY_LOAD[nextLoad - 1];
-      const [toHour, toLoad] = DAILY_LOAD[nextLoad];
-      const demand = T.MathUtils.lerp(fromLoad, toLoad, (currentHour - fromHour) / (toHour - fromHour));
       pinAnchors.clear();
       activePins.forEach(elem=>{elem.hidden=true;});
       const completed=view.stage==="completed";
@@ -543,8 +553,7 @@ window.Case14Scene = (() => {
         const isRequest=id===view.requestLine;
         const isPeak=id===view.highlightLine;
         circuit.risk = view.risks?.get(id) ?? null;
-        const lineFactor = .55 + ((id * 7 + 3) % 13) / 12 * .45;
-        circuit.load = Math.max(demand * lineFactor, circuit.risk ? .87 : 0);
+        circuit.flow = lineFlow(currentHour, id, circuit.risk);
         circuit.energized = (view.inService?.has(id) ?? true) && !(isRequest && completed && view.choice === "proceed");
         if (circuit.energized) activeFlows++;
         let role="normal";
@@ -556,7 +565,7 @@ window.Case14Scene = (() => {
         const color=COLORS[observedHot ? "danger" : role==="peak" ? "safe" : role];
         circuit.group.userData.role=role;
         circuit.group.userData.pulsing=false;
-        if (role === "normal") circuit.material.color.copy(quietWire).lerp(busyWire, circuit.load);
+        if (role === "normal") circuit.material.color.copy(quietWire).lerp(busyWire, circuit.flow.load);
         else circuit.material.color.setHex(color);
         circuit.glowMaterial.color.setHex(color);
         circuit.glowMaterial.opacity=circuit.risk ? .32 : .095;
@@ -670,5 +679,5 @@ window.Case14Scene = (() => {
     refresh();
     return {update,reset,zoom,setActive,dispose};
   }
-  return {create};
+  return {create, lineFlow};
 })();

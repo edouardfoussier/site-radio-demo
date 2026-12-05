@@ -115,6 +115,7 @@ function drawMap(topology) {
 
   // Separate parallel circuits visually while retaining both real endpoints.
   const circuits = new Map();
+  const flow = svg("g", {"aria-hidden": "true", "pointer-events": "none"});
   for (const edge of lines) {
     const pair = [edge.from_substation, edge.to_substation].sort((a, b) => a - b).join(":");
     if (!circuits.has(pair)) circuits.set(pair, []);
@@ -128,17 +129,20 @@ function drawMap(topology) {
       const offset = (index - (group.length - 1) / 2) * 23;
       const cx = (first.x + last.x) / 2 - offset * (last.y - first.y) / distance;
       const cy = (first.y + last.y) / 2 + offset * (last.x - first.x) / distance;
+      const d = `M ${first.x} ${first.y} Q ${cx} ${cy} ${last.x} ${last.y}`;
       const path = svg("path", {
         class: "grid-edge",
         "data-line-id": edge.id,
-        d: `M ${first.x} ${first.y} Q ${cx} ${cy} ${last.x} ${last.y}`,
+        d,
       });
       const hint = svg("title", {});
       hint.textContent = `Line ${edge.id} · substations ${edge.from_substation} & ${edge.to_substation}`;
       path.append(hint);
       map.append(path);
+      flow.append(svg("path", {class: "grid-flow", "data-flow-line": edge.id, d, pathLength: 100}));
     });
   }
+  map.append(flow);
   for (const [id, point] of positions) {
     const node = svg("circle", { class: "grid-station", cx: point.x, cy: point.y, r: 10 });
     const label = svg("text", { class: "grid-label", x: point.x, y: point.y });
@@ -347,14 +351,27 @@ function showMap(run, state, schematicOnly = false) {
   }
 
   if (el("schematic-hud").hidden) return;
+  const lineFlow = window.Case14Scene?.lineFlow;
   for (const path of map.querySelectorAll(".grid-edge")) {
     const id = Number(path.dataset.lineId);
+    const open = id === line() && disconnected || Boolean(inService && !inService.has(id));
+    const risk = risks.get(id);
     path.classList.toggle("requested", id === line());
     path.classList.toggle("limiting", id === highlight);
-    path.classList.toggle("open", id === line() && disconnected || Boolean(inService && !inService.has(id)));
-    path.classList.toggle("danger", risks.get(id) === "danger");
-    path.classList.toggle("caution", risks.get(id) === "caution");
-    pulseOnce(path, alert && id === affected ? run.id : "");
+    path.classList.toggle("open", open);
+    path.classList.toggle("danger", risk === "danger");
+    path.classList.toggle("caution", risk === "caution");
+    pulseOnce(path, !open && alert && id === affected ? run.id : "");
+
+    const flow = map.querySelector(`[data-flow-line="${id}"]`);
+    flow.classList.toggle("open", open || !lineFlow);
+    flow.dataset.risk = risk ?? "normal";
+    if (open || !lineFlow) continue;
+    const {count, speed, strength} = lineFlow(hour(), id, risk);
+    const length = path.getTotalLength();
+    flow.style.setProperty("--flow-spacing", 100 / count);
+    flow.style.setProperty("--flow-period", `${Math.max(.09, length / (24 * speed * count))}s`);
+    flow.style.opacity = strength;
   }
   showLineTags(map, highlight, state);
 }
