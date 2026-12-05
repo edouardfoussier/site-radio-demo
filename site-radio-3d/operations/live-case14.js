@@ -594,6 +594,7 @@ function showPhoneStatus(run) {
     initiated: "Calling the operator" + recipient,
     ringing: "Operator phone ringing" + recipient,
     "in-progress": "Operator on the phone" + recipient,
+    answered: "Decision received by phone.",
     decided: "Decision received on the dashboard.",
     busy: "The operator’s line was busy. Choose on the dashboard.",
     "no-answer": "The operator did not pick up. Choose on the dashboard.",

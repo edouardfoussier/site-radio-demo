@@ -241,8 +241,19 @@ CASE14_CALL_PROMPT = (
     "You are the Case 14 maintenance advisor for a synthetic power grid in Grid2Op. "
     "Answer the operator's question in one or two short spoken English sentences using the supplied "
     "forecast and briefing. State when the data cannot answer a question. The outage is simulated. "
-    "Leave decision null. The operator makes every decision in the dashboard."
+    "The operator can decide on this call. Set decision to the key of an option only when the operator "
+    "has clearly chosen it: approving or proceeding with the outage, or postponing the maintenance, or "
+    "plainly accepting your recommendation. A question, a doubt, a bare refusal or an unclear sentence "
+    "is not a decision: leave decision null, answer, and ask whether they approve the outage or postpone it. "
+    "Never choose for the operator."
 )
+CASE14_CHOICES = [
+    ("proceed", "Approve the outage", {"proceed", "approve", "approve the outage", "go ahead", "proceed with the outage",
+                                       "proceed with the simulated outage", "option one", "option 1", "one", "1"}),
+    ("postpone", "Postpone the maintenance", {"postpone", "postpone it", "postpone the maintenance", "postpone maintenance",
+                                              "option two", "option 2", "two", "2"}),
+]
+CASE14_ACCEPT = {"yes", "yes go ahead", "yes please", "follow your recommendation", "i agree", "agreed"}
 
 
 class Case14Phone(PhoneApproval):
@@ -265,8 +276,10 @@ class Case14Phone(PhoneApproval):
             valid = False
         if not valid:
             raise Case14Error(503, "Set a public HTTPS callback URL for the Case 14 briefing.", stage="phone")
+        options = [dict(key=str(i), tool=choice, label=label, detail="", recommended=choice == self.run.recommendation)
+                   for i, (choice, label, _) in enumerate(CASE14_CHOICES, 1)]
         approval = approvals.Approval(0, self.run.assessment.get("timestamp", ""), self.run.recommendation,
-                                      self.run.chat[0]["content"], [], [], [])
+                                      self.run.chat[0]["content"], [], options, [])
         self.call = approval.call
         self.ask(approval)
 
@@ -275,7 +288,7 @@ class Case14Phone(PhoneApproval):
 
     def phone_briefing(self, approval):
         return (f"This is the Case 14 maintenance briefing for line {self.run.line_id} at {self.run.hour:02d}:00. "
-                f"The outage is simulated in Grid2Op. {approval.reason}")
+                f"The outage is simulated in Grid2Op. {approval.reason} You can decide on this call.")
 
     def ring(self, approval, base):
         try:
@@ -295,13 +308,23 @@ class Case14Phone(PhoneApproval):
                 PENDING.pop(approval.token, None)
 
     def hear(self, approval, form):
+        choice = phone.parse_choice({"Digits": form.get("Digits")}, approval.options)
+        if choice == "repeat":
+            return None, None
+        if choice:
+            return choice, None
         speech = phone_speech(form)
         phrase = "" if "?" in speech else " ".join(re.findall(r"[a-z0-9]+", speech.lower()))
         if phrase in {"repeat", "repeat please"}:
             return None, None
-        if phrase in {"proceed", "postpone", "approve", "yes", "no"}:
-            return None, "Please make your decision on the dashboard."
-        say = "Ask me about the forecast or make your decision on the dashboard."
+        # A plain statement of one option decides at once; a question that mentions an option does not.
+        for option, (_, _, words) in zip(approval.options, CASE14_CHOICES):
+            if phrase in words:
+                return option["key"], None
+        if phrase in CASE14_ACCEPT:
+            return next(o["key"] for o in approval.options if o["recommended"]), None
+        say = "Tell me whether you approve the outage or postpone the maintenance, or ask me about the forecast."
+        decision = None
         if speech and mistral_available():
             try:
                 if self.caller is None:
@@ -312,15 +335,31 @@ class Case14Phone(PhoneApproval):
                     trace_context=self.run.trace_context, name="case14-phone-question", as_type="generation",
                     model=MODEL, input=speech,
                 ) as span:
-                    say, _ = self.caller.reply(self.phone_briefing(approval), self.run.assessment,
-                                               approval.options, approval.dialogue[-8:], speech)
-                    span.update(output=say)
+                    say, decision = self.caller.reply(self.phone_briefing(approval), self.run.assessment,
+                                                      approval.options, approval.dialogue[-8:], speech)
+                    span.update(output={"say": say, "decision": decision})
                 self.run.client.flush()
             except Exception:
                 pass
         if speech:
             approval.dialogue.append({"operator": speech, "agent": say})
-        return None, say
+        return (decision, None) if decision else (None, say)
+
+    def resolve(self, key, channel):
+        """The operator decided on the call: simulate that choice at once, as a click on the dashboard would."""
+        choice = self.approval.tool(key)
+        try:
+            if self.run.queue.status()["archive_status"] == "unavailable":
+                self.run.queue.flush()
+            self.run.decide(choice, channel=channel)
+        except Case14Error:
+            return "I could not run the simulation for this choice. Please check the dashboard. Goodbye."
+        finally:
+            self.run.client.flush()
+        return ("Understood. The outage is approved and simulated. The result is on your dashboard. Goodbye."
+                if choice == "proceed" else
+                "Understood. The maintenance is postponed. The result is on your dashboard. Goodbye.")
+
 
 def start_case14_phone(run):
     if run.phone is None:

@@ -100,7 +100,7 @@ def test_interrupted_stream_preserves_forecast_without_committing_advice(app, mo
     simulate.assert_not_called()
 
 
-def test_case14_calls_on_request_and_keeps_decision_on_dashboard(app, monkeypatch, tmp_path):
+def test_case14_calls_on_request_and_takes_the_decision_on_the_call(app, monkeypatch, tmp_path):
     from uuid import uuid4
     import case14_contact
 
@@ -176,7 +176,7 @@ def test_case14_calls_on_request_and_keeps_decision_on_dashboard(app, monkeypatc
 
             consult = module.RUNS[run["id"]]
             consult.phone.caller = Mock()
-            consult.phone.caller.reply.return_value = ("The line is overloaded.", "1")
+            consult.phone.caller.reply.return_value = ("The line is overloaded.", None)
             with pytest.raises(HTTPError) as forbidden:
                 callback("/phone/answer?" + query, {"Digits": "1"}, signature="invalid")
             assert forbidden.value.code == 403
@@ -184,27 +184,29 @@ def test_case14_calls_on_request_and_keeps_decision_on_dashboard(app, monkeypatc
                 callback("/phone/answer?" + query, {"AccountSid": line["sid"], "CallSid": "other", "Digits": "1"},
                          signature=None)
             assert wrong_call.value.code == 403
-            answer = callback("/phone/answer?" + query,
-                {"AccountSid": line["sid"], "CallSid": "CA-test", "Digits": "1"}, signature=None)
-            assert "Option 1" not in answer
+            repeated = callback("/phone/answer?" + query,
+                {"AccountSid": line["sid"], "CallSid": "CA-test", "Digits": "9"}, signature=None)
+            assert "Option 1: Approve the outage." in repeated and "Option 2: Postpone the maintenance." in repeated
             simulate.assert_not_called()
             response = callback("/phone/answer?" + query, {"SpeechResult": "Why option one?"})
             assert "The line is overloaded" in response
             assert any(o["name"] == "case14-phone-question" and o["trace_context"] == consult.trace_context
                        for o, span in trace.observations)
+            # A question that names an option is not a decision.
             assert "The line is overloaded" in callback("/phone/answer?" + query, {"SpeechResult": "Proceed?"})
-            simulate.assert_not_called()
-
-            assert "dashboard" in callback("/phone/answer?" + query, {"SpeechResult": "postpone"})
             assert post("status", {"id": run["id"]})["status"] == "pending"
             simulate.assert_not_called()
-            completed = post("decision", {"id": run["id"], "choice": "postpone"})
-            assert completed["status"] == "completed" and completed["decision_channel"] == "dashboard"
-            assert completed["phone"]["status"] == "decided"
-            assert post("call-request", request)["phone"]["status"] == "decided"
+
+            # A spoken decision is simulated at once, without a click on the dashboard.
+            assert "maintenance is postponed" in callback("/phone/answer?" + query, {"SpeechResult": "Postpone."})
+            simulate.assert_called_once_with(4, "postpone", 21)
+            completed = post("status", {"id": run["id"]})
+            assert completed["status"] == "completed" and completed["decision_channel"] == "phone"
+            assert completed["phone"]["status"] == "answered"
+            assert post("call-request", request)["phone"]["status"] == "answered"
             assert "already closed" in callback("/phone/answer?" + query, {"Digits": "1"})
             simulate.assert_called_once_with(4, "postpone", 21)
-            assert store.write.call_args.kwargs["payload"]["channel"] == "dashboard"
+            assert store.write.call_args.kwargs["payload"]["channel"] == "phone"
 
             # A phone run dials as soon as the recommendation exists; the page's own request then joins that call.
             second = post("start", {"line_id": 4, "hour": 21, "mode": "timestral"})
