@@ -1,7 +1,7 @@
 "use strict";
 
 const byId = (id) => document.getElementById(id);
-const percent = new Intl.NumberFormat("fr-FR", {
+const percent = new Intl.NumberFormat("en-US", {
   minimumFractionDigits: 1, maximumFractionDigits: 1,
   style: "percent",
 });
@@ -10,10 +10,10 @@ let runs = [];
 
 function showPeaks(peaks) {
   const views = [
-    ["Dernière valeur connue", peaks.persistence],
-    ["Timestral · médiane", peaks.median],
-    ["Timestral · scénario prudent", peaks.stressed],
-    ["Rejeu avec les mesures futures", peaks.replay],
+    ["Persistence · last reading", peaks.persistence],
+    ["Timestral · median", peaks.median],
+    ["Timestral · stress scenario", peaks.stressed],
+    ["Outage replay · actual readings", peaks.replay],
   ];
   // Both panels use the same scale so switching lines preserves the visual comparison.
   const maxPeak = Math.max(...runs.flatMap((run) => Object.values(run.peaks_pct)));
@@ -55,39 +55,39 @@ function showRun() {
   const minutes = run.intervals * run.step_minutes;
   const duration = minutes % 60 === 0 ? (minutes / 60) + " h" : minutes + " min";
   // These are simulated local clock readings. Converting to the viewer's time zone would change them.
-  const at = run.timestamp.slice(11, 16).replace(":", " h ");
+  const at = run.timestamp.slice(11, 16);
   byId("case14-run").dataset.decision = run.decision;
-  byId("request").textContent = `Ligne ${run.line_id} · ${at} simulées · maintenance de ${duration}`;
+  byId("request").textContent = `Line ${run.line_id} · ${at} simulated time · ${duration} maintenance window`;
   byId("decision").textContent = {
-    no_go: "Reporter la coupure", go: "Autoriser la coupure", wait: "Attendre avant de couper",
+    no_go: "Postpone the outage", go: "Approve the outage", wait: "Wait before taking the line offline",
   }[run.decision];
   const peaks = run.peaks_pct;
   if (peaks.persistence <= 100 && peaks.median > 100) {
-    byId("rationale").textContent = "Prolonger la dernière mesure autoriserait la maintenance. Avec les prévisions de Timestral, Grid2Op détecte une surcharge.";
+    byId("rationale").textContent = "Holding the latest readings constant would allow maintenance to proceed. With the Timestral forecast, Grid2Op predicts an overload.";
   } else if (run.decision === "go") {
-    byId("rationale").textContent = "Avec la ligne hors service, les charges prévues restent sous la limite, même dans le scénario prudent.";
+    byId("rationale").textContent = "With the line out of service, forecast loading stays below the thermal limit even in the stress scenario.";
   } else {
-    byId("rationale").textContent = "L’agent recommande de différer la maintenance après avoir évalué la coupure dans Grid2Op.";
+    byId("rationale").textContent = "After assessing the outage in Grid2Op, the agent recommends delaying maintenance.";
   }
   byId("headline-peak").textContent = pct(peaks.median);
   showPeaks(peaks);
-  let replayNote = `Dans le rejeu de la coupure, la ligne ${run.replay_critical_line} atteint ${pct(peaks.replay)} de sa limite.`;
+  let replayNote = `In the outage replay, line ${run.replay_critical_line} reached ${pct(peaks.replay)} of its thermal limit.`;
   if (run.replay_steps_survived < run.intervals) {
-    replayNote += ` Le réseau tient ${run.replay_steps_survived} pas sur ${run.intervals}.`;
+    replayNote += ` The grid stayed in operation for ${run.replay_steps_survived} of ${run.intervals} steps.`;
   }
   byId("replay-note").textContent = replayNote;
-  byId("forecast").textContent = `${run.forecast_model} · ${run.series_count} séries sur ${duration}`;
-  byId("agents").textContent = `${run.agent_model} · ${run.review_approved ? "revue favorable" : "revue défavorable"} (${run.reviewer_model})`;
+  byId("forecast").textContent = `${run.forecast_model} · ${run.series_count} series · ${duration} forecast horizon`;
+  byId("agents").textContent = `${run.agent_model} · ${run.review_approved ? "reviewer endorsed the recommendation" : "reviewer rejected the recommendation"} (${run.reviewer_model})`;
   byId("approval").textContent = {
-    approved: "Accord enregistré avant la manœuvre.",
-    declined: "L’opérateur a refusé la manœuvre.",
-    not_requested: "Aucune manœuvre soumise à l’opérateur.",
+    approved: "The operator approved the outage before switching.",
+    declined: "The operator declined the outage.",
+    not_requested: "No switching action was submitted for approval.",
   }[run.approval];
   if (run.switch_actions === 0) {
-    byId("outcome").textContent = "Ligne maintenue en service. Aucune commutation.";
+    byId("outcome").textContent = "The line stayed in service. No switching actions were taken.";
   } else {
-    const overloads = run.overloaded_line_steps === 0 ? "sans surcharge" : "avec surcharge";
-    byId("outcome").textContent = `${run.switch_actions} commutation, ${run.steps_played} pas simulés ${overloads}. Pic mesuré de ${pct(run.executed_peak_pct)}.`;
+    const overloads = run.overloaded_line_steps === 0 ? "without overloads" : "with overloads";
+    byId("outcome").textContent = `${run.switch_actions} switching ${run.switch_actions === 1 ? "action" : "actions"}, ${run.steps_played} simulated ${run.steps_played === 1 ? "step" : "steps"} ${overloads}. Measured peak: ${pct(run.executed_peak_pct)}.`;
   }
   byId("trace").href = run.trace_url;
   byId("run-id").textContent = "Run " + run.run_id;
@@ -98,7 +98,7 @@ function showRun() {
 
 async function loadRuns() {
   byId("retry").hidden = true;
-  byId("state-message").textContent = "Lecture des deux runs dans ClickHouse…";
+  byId("state-message").textContent = "Loading both runs from ClickHouse…";
   try {
     const response = await fetch("/api/case14/runs", {cache: "no-store"});
     if (!response.ok) throw new Error("runs unavailable");
@@ -111,7 +111,7 @@ async function loadRuns() {
     byId("case14-run").hidden = true;
     byId("switcher").hidden = true;
     byId("state").hidden = false;
-    byId("state-message").textContent = "Impossible de lire les deux runs dans ClickHouse. Vérifiez la connexion du serveur.";
+    byId("state-message").textContent = "Could not load both runs. Check the server’s ClickHouse connection and try again.";
     byId("retry").hidden = false;
   }
 }
