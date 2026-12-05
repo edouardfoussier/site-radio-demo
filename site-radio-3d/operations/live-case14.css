@@ -2,7 +2,7 @@
   color-scheme: dark;
   font: 13.5px/1.4 "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: #ecf5f3;
-  background: #2b3c41;
+  background: #34494e;
   --line: rgba(210, 240, 234, 0.16);
   --muted: rgba(206, 230, 228, 0.78);
   --safe: #95eccf;
@@ -45,7 +45,7 @@ button:disabled { opacity: 0.42; cursor: default; }
   overflow: hidden;
   isolation: isolate;
   display: grid;
-  grid-template: auto minmax(0, 1fr) / minmax(252px, 320px) minmax(0, 1fr) min(31vw, 365px);
+  grid-template: auto minmax(0, 1fr) auto / minmax(252px, 320px) minmax(0, 1fr) min(31vw, 365px);
   gap: 10px 14px;
   padding: 12px 14px 14px;
 }
@@ -60,13 +60,15 @@ button:disabled { opacity: 0.42; cursor: default; }
   font-size: 13px;
 }
 
-/* Frosted glass HUD surface */
+#deck:fullscreen { width: 100%; height: 100%; }
+
+/* Translucent overlays above the viewport-sized scene. */
 .glass {
   position: relative;
-  background: rgba(24, 42, 47, 0.58);
+  background: rgba(15, 30, 33, 0.34);
   border: 1px solid var(--line);
   box-shadow: 0 12px 32px rgba(8, 18, 22, 0.24), inset 0 1px rgba(255, 255, 255, 0.07);
-  backdrop-filter: blur(18px) saturate(1.16);
+  backdrop-filter: blur(3px) saturate(1.08);
   border-radius: 12px;
   z-index: 2;
 }
@@ -99,16 +101,39 @@ button:disabled { opacity: 0.42; cursor: default; }
   text-decoration: none; margin-left: 4px;
 }
 .nav-link:hover { text-decoration: underline; text-underline-offset: 3px; }
-.contact-modes {
-  display: inline-flex; gap: 2px; padding: 2px;
-  border: 1px solid var(--line); border-radius: 9px;
-  background: rgba(15, 29, 32, .56);
-}
-.contact-modes button { border: 0; border-radius: 6px; background: transparent; padding: 3px 8px; color: var(--muted); font-size: 12px; }
-.contact-modes button[aria-pressed="true"] { background: #425f58; color: #e2fff3; }
 
-.live-controls { margin-left: auto; display: flex; align-items: center; gap: 6px; }
-.live-controls select { font-size: 12px; background: rgba(20, 35, 39, 0.78); }
+.grid-time { margin-left: auto; color: var(--safe); font: 650 18px/1 var(--mono); }
+.scenario-timeline {
+  grid-area: 3 / 1 / 4 / -1;
+  justify-self: center;
+  width: min(940px, 100%);
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 20px;
+  padding: 8px 14px;
+  background: rgba(15, 30, 33, .85);
+}
+.scenario-line, .scenario-hours { display: grid; gap: 4px; }
+.scenario-line label, .scenario-hours label { font-size: 11px; color: var(--muted); }
+.scenario-line select { font-size: 12px; background: #192b30; }
+.scenario-hours { min-width: 0; }
+#live-hour {
+  appearance: none;
+  min-width: 0;
+  width: 100%;
+  height: 6px;
+  padding: 0;
+  margin: 4px 0;
+  border: 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #5865a9, #eac57b 26%, #99d5d4 52%, #e7ae6e 78%, #5865a9);
+  cursor: ew-resize;
+}
+#live-hour::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid #fff1d2; background: #253740; }
+#live-hour::-moz-range-thumb { width: 10px; height: 10px; border-radius: 50%; border: 2px solid #fff1d2; background: #253740; }
+#live-hour:disabled { opacity: .48; cursor: default; }
+.timeline-ticks { display: flex; justify-content: space-between; font: 9px/1.1 var(--mono); color: var(--muted); }
 button.primary {
   background: var(--safe); border-color: transparent;
   color: #0e2e25; font-weight: 680; font-size: 12px; padding: 6px 12px;
@@ -217,6 +242,7 @@ button.primary:disabled { background: rgba(149, 236, 208, 0.25); color: rgba(235
 .map-key span { display: inline-flex; align-items: center; gap: 5px; }
 .map-key b { font-weight: 500; }
 .key-node { width: 7px; height: 7px; border: 1px solid #b5c9be; border-radius: 50%; }
+.key-flow { width: 7px; height: 7px; border-radius: 50%; background: var(--safe); box-shadow: 0 0 6px var(--safe); }
 .key-line { width: 14px; border-top: 2px dashed var(--requested); }
 .key-line.critical { border-top: 2.5px solid var(--accent-edge); }
 #map-view-note { font-size: 11px; color: var(--caution); }
@@ -241,7 +267,7 @@ button.primary:disabled { background: rgba(149, 236, 208, 0.25); color: rgba(235
   min-height: 100px;
   border-radius: 8px;
   border: 1px solid rgba(210, 240, 234, 0.12);
-  background: rgba(15, 28, 30, 0.72);
+  background: rgba(15, 28, 30, 0.25);
   overflow: hidden;
 }
 #grid-map { display: block; width: 100%; height: 100%; }
@@ -261,6 +287,9 @@ button.primary:disabled { background: rgba(149, 236, 208, 0.25); color: rgba(235
 .grid-edge.limiting { stroke: var(--accent-edge); stroke-width: 3.4; }
 .grid-edge.limiting.caution { stroke: var(--caution); stroke-width: 5; }
 .grid-edge.limiting.danger { stroke: var(--danger); stroke-width: 5; }
+.grid-edge.open { stroke: #687479; stroke-width: 2; stroke-dasharray: 4 5; opacity: .55; }
+.grid-edge.danger:not(.open) { stroke: var(--danger); }
+.grid-edge.caution:not(.open) { stroke: var(--caution); }
 .grid-tag { pointer-events: none; }
 .grid-tag rect { fill: #d3ded7; stroke: #111f20; stroke-width: 1.6; }
 .grid-tag.requested rect { fill: var(--requested); }
@@ -274,6 +303,8 @@ button.primary:disabled { background: rgba(149, 236, 208, 0.25); color: rgba(235
 /* Right Streaming Operator Chat HUD */
 .chat-hud {
   grid-area: 2 / 3;
+  align-self: end;
+  height: min(100%, 520px);
   min-height: 0;
   min-width: 0;
   padding: 10px 12px;
@@ -287,9 +318,6 @@ button.primary:disabled { background: rgba(149, 236, 208, 0.25); color: rgba(235
 .trace-link:hover { text-decoration: underline; }
 .chat-hud #live-trace:not([hidden]) + .icon-close { margin-left: 4px; }
 
-.live-grid[data-contact-mode="go"] :is(#chat-feed, #question-form, #operator-zone, #live-outcome, #live-trace, .chat-hud .model-name) { display: none; }
-#call-panel { margin: auto 0; padding: 14px; }
-#call-panel h2 { font-size: 16px; }
 #call-status { color: var(--muted); margin-top: 6px; }
 #retry-call { margin-top: 10px; }
 
@@ -337,6 +365,19 @@ button.primary:disabled { background: rgba(149, 236, 208, 0.25); color: rgba(235
 }
 #action-hint, #outcome-data { font-size: 11.5px; color: var(--muted); margin-top: 3px; }
 #case14-phone-status { font-size: 11.5px; color: var(--muted); }
+#crew-status { color: var(--caution); font: 11px/1.35 var(--mono); }
+.grid3d-truck-tag {
+  position: absolute;
+  transform: translate(-50%, -125%);
+  border: 1px solid #ffdc88;
+  border-radius: 4px;
+  padding: 2px 5px;
+  color: #ffdf97;
+  background: #2d2519;
+  font: 700 9px/1.2 var(--mono);
+  white-space: nowrap;
+}
+#call-operator { color: var(--safe); border-color: #80ae9e; font-weight: 650; }
 #outcome-label { font-size: 12.5px; color: var(--safe); }
 .decision-actions { display: flex; gap: 6px; margin-top: 8px; }
 .decision-actions button { flex: 1; font-size: 12px; padding: 6px 8px; }
@@ -355,7 +396,7 @@ button.primary:disabled { background: rgba(149, 236, 208, 0.25); color: rgba(235
 }
 @media (max-width: 720px) {
   #deck {
-    grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr);
+    grid-template: auto auto minmax(0, 1fr) auto auto / minmax(0, 1fr);
     gap: 8px;
     padding: 8px;
   }
@@ -363,7 +404,11 @@ button.primary:disabled { background: rgba(149, 236, 208, 0.25); color: rgba(235
   .results-link { display: inline-flex; }
   .topbar { gap: 5px; padding: 6px 8px; }
   .wordmark { font-size: 13px; }
-  .live-controls { gap: 4px; }
+  .scenario-timeline { grid-area: 5 / 1; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 8px; padding: 7px 8px; }
+  .scenario-line { grid-column: 1; grid-row: 2; }
+  .scenario-line select { width: 100%; }
+  .scenario-hours { grid-column: 1 / -1; grid-row: 1; }
+  #start-live { grid-column: 2; grid-row: 2; align-self: end; }
   .left-hud { display: contents; }
   .telemetry-hud { grid-area: 2 / 1; width: auto; max-height: 34dvh; overflow: auto; gap: 6px; padding: 8px; }
   #archive-notice { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }

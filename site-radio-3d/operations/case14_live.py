@@ -231,9 +231,11 @@ class ArchiveQueue:
 
 
 class Consultation:
-    def __init__(self, line_id, mode, client, store):
+    def __init__(self, line_id, mode, client, store, hour=None):
         self.id = str(uuid4())
         self.line_id, self.mode = line_id, mode
+        self.hour = engine.maintenance_hour(line_id, hour)
+        self.hour_args = () if hour is None else (hour,)
         self.client, self.store = client, store
         self.lock = Lock()
         self.trace_context = None
@@ -245,7 +247,7 @@ class Consultation:
         self.queue = ArchiveQueue(self.id, store)
 
     def view(self):
-        return {"id": self.id, "line_id": self.line_id, "mode": self.mode,
+        return {"id": self.id, "line_id": self.line_id, "hour": self.hour, "mode": self.mode,
                 "status": "completed" if self.outcome is not None else "pending" if self.recommendation else "failed",
                 "assessment": self.assessment, "recommendation": self.recommendation, "choice": self.choice,
                 "outcome": self.outcome, "chat": list(self.chat), "trace_url": self.trace_url,
@@ -257,14 +259,14 @@ class Consultation:
         event = {
             "run_id": self.id if step == "start" else str(uuid4()), "kind": f"case14-live-{step}",
             "trace_id": self.trace_context["trace_id"],
-            "payload": {"recorded_at": now(), "live_run_id": self.id, "line_id": self.line_id, "mode": self.mode,
+            "payload": {"recorded_at": now(), "live_run_id": self.id, "line_id": self.line_id, "hour": self.hour, "mode": self.mode,
                         "agent_model": MODEL, "dataset": "l2rpn_case14_sandbox", "synthetic": True, **payload},
         }
         self.queue.events[event["run_id"]] = event
         self.queue.flush()
 
     def start(self, on_text=None, on_assessment=None):
-        request = {"line_id": self.line_id, "mode": self.mode, "live_run_id": self.id}
+        request = {"line_id": self.line_id, "hour": self.hour, "mode": self.mode, "live_run_id": self.id}
         with self.client.start_as_current_observation(name="case14-live-maintenance", as_type="agent",
                                                       input=request) as root:
             self.trace_context = {"trace_id": root.trace_id, "parent_span_id": root.id}
@@ -273,7 +275,7 @@ class Consultation:
             try:
                 with self.client.start_as_current_observation(name="assess-outage-" + self.mode, as_type="tool",
                                                               input=request) as span:
-                    self.assessment, archive = engine.assess_request(self.line_id, self.mode)
+                    self.assessment, archive = engine.assess_request(self.line_id, self.mode, *self.hour_args)
                     span.update(output=self.assessment)
                 if on_assessment is not None:
                     on_assessment(self.view())
@@ -317,8 +319,8 @@ class Consultation:
                                                       as_type="tool", input={"choice": choice, "channel": channel}) as span:
             try:
                 with self.client.start_as_current_observation(name="simulate-operator-choice", as_type="tool",
-                                                              input={"line_id": self.line_id, "choice": choice}) as step:
-                    self.outcome, archive = engine.simulate_choice(self.line_id, choice)
+                                                              input={"line_id": self.line_id, "hour": self.hour, "choice": choice}) as step:
+                    self.outcome, archive = engine.simulate_choice(self.line_id, choice, *self.hour_args)
                     step.update(output=self.outcome)
             except Exception as exc:
                 raise Case14Error(502, "The simulator could not evaluate this choice.", stage="simulation") from exc
@@ -379,10 +381,15 @@ def handle(action, data, on_text=None, on_assessment=None):
         raise Case14Error(400, "Invalid JSON request.")
     if action == "start":
         line_id, mode = data.get("line_id"), data.get("mode")
-        if type(line_id) is not int or line_id not in (19, 12) or mode not in ("persistence", "timestral"):
-            raise Case14Error(400, "Choose line 19 or 12 and a forecast mode.")
+        hour = data.get("hour")
+        try:
+            engine.maintenance_hour(line_id, hour)
+        except ValueError as exc:
+            raise Case14Error(400, str(exc)) from exc
+        if mode not in ("persistence", "timestral"):
+            raise Case14Error(400, "Choose a forecast mode.")
         client, store = configured_services(mode)
-        run = Consultation(line_id, mode, client, store)
+        run = Consultation(line_id, mode, client, store, hour)
         try:
             run.start(on_text, on_assessment)
         except Case14Error as exc:

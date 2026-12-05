@@ -160,12 +160,14 @@ class GridWorld:
             try:
                 future.reset()
                 worst_ratio, worst_line, survived, failed = None, None, 0, False
+                overloaded = set()
                 for step in range(len(load)):
                     seen, _, done, info = future.step(command if step == 0 else future.action_space())
                     if done and (info['exception'] or step < len(load) - 1):
                         failed = True
                         break
                     survived += 1
+                    overloaded.update(int(i) for i in np.flatnonzero(seen.line_status & (seen.rho > 1)))
                     peak = int(seen.rho.argmax())
                     if worst_ratio is None or seen.rho[peak] > worst_ratio:
                         worst_ratio, worst_line = float(seen.rho[peak]), peak
@@ -175,7 +177,7 @@ class GridWorld:
                 future.close()
             return {'line_id': line_id, 'intervals': len(load), 'grid_failure': failed,
                     'intervals_survived': survived, 'max_loading_ratio': finite(worst_ratio) if worst_ratio is not None else None,
-                    'most_loaded_line': worst_line}
+                    'most_loaded_line': worst_line, 'overloaded_lines': sorted(overloaded)}
 
     def _action(self, action, line_id):
         if action == 'hold' and line_id is None:

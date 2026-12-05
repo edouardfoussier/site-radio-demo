@@ -10,7 +10,7 @@
   <script defer src="/case14-scene.js"></script>
   <script defer src="/live-case14.js"></script>
 </head>
-<body class="live-grid" data-state="idle" data-contact-mode="desk">
+<body class="live-grid" data-state="idle">
   <main id="deck">
     <div id="map-surface" class="map-surface">
       <div id="grid-scene3d" role="group" aria-label="Interactive 3D power grid" aria-describedby="map-orbit-instructions" tabindex="0"></div>
@@ -23,20 +23,8 @@
       <div class="location">Grid2Op <span>/</span> case14 <span id="map-counts"></span></div>
       <a class="nav-link" href="/case14">Recorded runs ↗</a>
       <a class="nav-link results-link" href="/case14/resultats">Results &amp; architecture ↗</a>
+      <time id="grid-time" class="grid-time" datetime="18:00" aria-label="Simulated time">18:00</time>
 
-      <form class="live-controls" id="start-form">
-        <select id="live-line" aria-label="Maintenance line">
-          <option value="19">Line 19 · 18:00</option>
-          <option value="12">Line 12 · 06:00</option>
-        </select>
-        <button class="primary" type="submit" id="start-live">Run simulation</button>
-      </form>
-
-      <div class="contact-modes" role="group" aria-label="Operator contact mode">
-        <button type="button" id="contact-desk" aria-pressed="true" aria-controls="chat-hud">on desk</button>
-        <button type="button" id="contact-go" aria-pressed="false" aria-controls="chat-hud" title="Request a phone call to Matteo about this line" aria-describedby="contact-help">on the go</button>
-        <span id="contact-help" class="sr-label">Request a phone call to Matteo about the selected line.</span>
-      </div>
       <div class="hud-toggles">
         <button type="button" id="toggle-schematic" aria-controls="schematic-hud" aria-pressed="true">Schematic</button>
         <button type="button" id="toggle-chat" aria-controls="chat-hud" aria-pressed="true">Chat</button>
@@ -61,6 +49,7 @@
             <p id="alert-detail">Run analysis to evaluate the 2-hour outage.</p>
           </div>
         </section>
+        <p id="crew-status" role="status" hidden></p>
         <p id="live-status" role="status" aria-live="polite"></p>
         <div id="archive-notice" hidden>
           <p id="archive-status" role="status"></p>
@@ -86,6 +75,7 @@
 
         <div class="map-key">
           <span><i class="key-node" aria-hidden="true"></i>Substation</span>
+          <span title="Pulse density, speed and brightness follow an illustrative daily load profile."><i class="key-flow" aria-hidden="true"></i>Illustrative flow</span>
           <span><i class="key-line" aria-hidden="true"></i><b id="key-request">Requested line</b></span>
           <span id="critical-key" hidden><i class="key-line critical" aria-hidden="true"></i><b id="key-critical">Predicted peak</b></span>
         </div>
@@ -113,17 +103,13 @@
         <button type="button" class="icon-close" id="close-chat" aria-label="Minimize chat">×</button>
       </div>
 
-      <div id="call-panel" hidden>
-        <h2>Call Matteo</h2>
-        <p id="call-status" role="status" aria-live="polite"></p>
-        <button type="button" id="retry-call" hidden>Retry call request</button>
-      </div>
       <div id="chat-feed" role="log" aria-label="Conversation with Mistral Large 4" aria-live="polite">
         <p class="agent-placeholder">Run the simulation to receive the agent’s recommendation.</p>
       </div>
 
       <p id="case14-phone-status" role="status" hidden></p>
       <div class="decision-zone" id="operator-zone" hidden>
+        <button type="button" id="call-operator">M’appeler</button>
         <p id="action-hint">Choose an action for the next two simulated hours.</p>
         <div class="decision-actions">
           <button type="button" id="choice-postpone">Postpone</button>
@@ -142,6 +128,19 @@
         <button type="submit" id="send-question" disabled>Send</button>
       </form>
     </section>
+
+    <form class="glass scenario-timeline" id="start-form" aria-label="Simulation timeline">
+      <div class="scenario-line">
+        <label for="live-line">Maintenance line</label>
+        <select id="live-line"><option value="19">Line 19</option></select>
+      </div>
+      <div class="scenario-hours">
+        <label for="live-hour">Time of day</label>
+        <input id="live-hour" type="range" min="0" max="23" step="1" value="18" aria-valuetext="18:00">
+        <div class="timeline-ticks" aria-hidden="true"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:00</span></div>
+      </div>
+      <button class="primary" type="submit" id="start-live">Run simulation</button>
+    </form>
   </main>
 </body>
 </html>

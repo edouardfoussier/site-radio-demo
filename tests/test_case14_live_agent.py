@@ -100,7 +100,7 @@ def test_interrupted_stream_preserves_forecast_without_committing_advice(app, mo
     simulate.assert_not_called()
 
 
-def test_case14_timestral_calls_the_operator_and_consumes_one_phone_decision(app, monkeypatch, tmp_path):
+def test_case14_calls_on_request_and_keeps_decision_on_dashboard(app, monkeypatch, tmp_path):
     from uuid import uuid4
     import case14_contact
 
@@ -147,9 +147,18 @@ def test_case14_timestral_calls_the_operator_and_consumes_one_phone_decision(app
         try:
             baseline = post("start", {"line_id": 19, "mode": "persistence"})
             assert baseline["phone"] is None and not urls
-            run = post("start", {"line_id": 19, "mode": "timestral"})
-            assert run["phone"] is None and post("archive", {"id": run["id"]})["phone"] is None and not urls
-            request = {"request_id": str(uuid4()), "line_id": 19, "run_id": run["id"]}
+            run = post("start", {"line_id": 4, "hour": 21, "mode": "timestral"})
+            assert run["hour"] == 21 and run["phone"] is None and not urls
+            assert post("archive", {"id": run["id"]})["phone"] is None and not urls
+            with pytest.raises(HTTPError) as baseline_call:
+                post("call-request", {"request_id": str(uuid4()), "line_id": 19, "run_id": baseline["id"]})
+            assert baseline_call.value.code == 409
+            request = {"request_id": str(uuid4()), "line_id": 4, "run_id": run["id"]}
+            with monkeypatch.context() as missing:
+                missing.setattr(server.phone, "settings", lambda: None)
+                with pytest.raises(HTTPError) as unavailable:
+                    post("call-request", request)
+                assert unavailable.value.code == 503
             handoff = post("call-request", request)
             assert handoff["status"] == "requested" and handoff["interactive"] and placed.wait(2)
             assert post("call-request", request)["status"] == "already_requested"
@@ -157,7 +166,7 @@ def test_case14_timestral_calls_the_operator_and_consumes_one_phone_decision(app
             assert len(urls) == 1 and "approval" not in handoff["phone"] and "sid" not in handoff["phone"]
             query = urlsplit(urls[0]).query
             prompt = callback("/phone/prompt?" + query, {})
-            assert "Case 14" in prompt and "Grid2Op" in prompt and "line 19" in prompt
+            assert "Case 14" in prompt and "Grid2Op" in prompt and "line 4 at 21:00" in prompt
 
             consult = module.RUNS[run["id"]]
             consult.phone.caller = Mock()
@@ -169,7 +178,10 @@ def test_case14_timestral_calls_the_operator_and_consumes_one_phone_decision(app
                 callback("/phone/answer?" + query, {"AccountSid": line["sid"], "CallSid": "other", "Digits": "1"},
                          signature=None)
             assert wrong_call.value.code == 403
-            assert "Option 1" in callback("/phone/answer?" + query, {"Digits": "9"})
+            answer = callback("/phone/answer?" + query,
+                {"AccountSid": line["sid"], "CallSid": "CA-test", "Digits": "1"}, signature=None)
+            assert "Option 1" not in answer
+            simulate.assert_not_called()
             response = callback("/phone/answer?" + query, {"SpeechResult": "Why option one?"})
             assert "The line is overloaded" in response
             assert any(o["name"] == "case14-phone-question" and o["trace_context"] == consult.trace_context
@@ -177,15 +189,16 @@ def test_case14_timestral_calls_the_operator_and_consumes_one_phone_decision(app
             assert "The line is overloaded" in callback("/phone/answer?" + query, {"SpeechResult": "Proceed?"})
             simulate.assert_not_called()
 
-            assert "maintenance was postponed" in callback("/phone/answer?" + query,
-                {"AccountSid": line["sid"], "CallSid": "CA-test", "SpeechResult": "postpone"}, signature=None)
-            completed = post("status", {"id": run["id"]})
-            assert completed["status"] == "completed" and completed["decision_channel"] == "phone"
-            assert completed["phone"]["status"] == "answered"
-            assert post("call-request", request)["phone"]["status"] == "answered"
+            assert "dashboard" in callback("/phone/answer?" + query, {"SpeechResult": "postpone"})
+            assert post("status", {"id": run["id"]})["status"] == "pending"
+            simulate.assert_not_called()
+            completed = post("decision", {"id": run["id"], "choice": "postpone"})
+            assert completed["status"] == "completed" and completed["decision_channel"] == "dashboard"
+            assert completed["phone"]["status"] == "decided"
+            assert post("call-request", request)["phone"]["status"] == "decided"
             assert "already closed" in callback("/phone/answer?" + query, {"Digits": "1"})
-            simulate.assert_called_once_with(19, "postpone")
-            assert store.write.call_args.kwargs["payload"]["channel"] == "phone"
+            simulate.assert_called_once_with(4, "postpone", 21)
+            assert store.write.call_args.kwargs["payload"]["channel"] == "dashboard"
         finally:
             for run in module.RUNS.values():
                 if run.phone:
@@ -344,7 +357,11 @@ def test_archive_recovery_accepts_old_flat_snapshots_and_refuses_unknown_ids(app
     assert error.value.status == 400
 
 
-@pytest.mark.parametrize("data", [[], {"line_id": True, "mode": "timestral"}, {"line_id": 19, "mode": "other"}])
+@pytest.mark.parametrize("data", [
+    [], {"line_id": True, "mode": "timestral"}, {"line_id": 20, "mode": "timestral"},
+    {"line_id": 19, "hour": 24, "mode": "timestral"}, {"line_id": 19, "hour": True, "mode": "timestral"},
+    {"line_id": 19, "mode": "other"},
+])
 def test_bad_input_never_starts_an_assessment(app, data):
     module, trace, store, _ = app
     with pytest.raises(module.Case14Error) as err:
