@@ -31,6 +31,13 @@ The outcome is unknown before the operator's decision. You can advise and explai
 can start or postpone a simulated outage. A different duration or time requires another assessment."""
 OUTPUT = 'Return a JSON object with "recommendation" ("postpone" or "proceed") and "message" (your reasoned advice).'
 MISTRAL_CHAT_URL = "https://api.mistral.ai/v1/chat/completions"
+ASSESSMENT_STEPS = {
+    "snapshot": ("Grid2Op", "Load the network and the measurements at the selected hour."),
+    "forecast": ("Timestral", "Forecast demand and generation for the two-hour maintenance window."),
+    "outage": ("Grid2Op", "Test the proposed outage against the median and prudent forecasts."),
+    "recommendation": ("Mistral Large 4", "Write a recommendation from the forecast and outage assessment."),
+    "archive": ("ClickHouse", "Save the assessment and recommendation."),
+}
 
 
 def now():
@@ -245,13 +252,19 @@ class Consultation:
         self.focus = None  # minutes of the window the operator last asked about on the call
         self.decision_channel = None
         self.chat = []
+        self.activity = {}
         self.queue = ArchiveQueue(self.id, store)
+
+    def record_activity(self, key, role, label, content, status=None, **details):
+        after = self.activity[key]["after"] if key in self.activity else len(self.chat)
+        self.activity[key] = {"role": role, "label": label, "content": content, "status": status, "after": after, **details}
 
     def view(self):
         return {"id": self.id, "line_id": self.line_id, "hour": self.hour, "mode": self.mode,
                 "status": "completed" if self.outcome is not None else "pending" if self.recommendation else "failed",
                 "assessment": self.assessment, "recommendation": self.recommendation, "choice": self.choice,
-                "outcome": self.outcome, "chat": list(self.chat), "trace_url": self.trace_url,
+                "outcome": self.outcome, "chat": list(self.chat), "activity": list(self.activity.values()),
+                "trace_url": self.trace_url,
                 "phone": self.phone.view() if self.phone else None, "decision_channel": self.decision_channel,
                 "focus": self.focus, "session_active": True, **self.queue.status()}
 
@@ -266,8 +279,26 @@ class Consultation:
         self.queue.events[event["run_id"]] = event
         self.queue.flush()
 
-    def start(self, on_text=None, on_assessment=None, on_recommended=None):
+    def start(self, on_text=None, on_assessment=None, on_recommended=None, on_activity=None):
         request = {"line_id": self.line_id, "hour": self.hour, "mode": self.mode, "live_run_id": self.id}
+        active_step = None
+
+        def phase(step=None, *, failed=False):
+            nonlocal active_step
+            if self.mode != "timestral":
+                return
+            with self.lock:
+                if active_step is not None:
+                    label, content = ASSESSMENT_STEPS[active_step]
+                    self.record_activity(active_step, "tool", label, content, "failed" if failed else "done")
+                active_step = step
+                if step is not None:
+                    label, content = ASSESSMENT_STEPS[step]
+                    self.record_activity(step, "tool", label, content, "running")
+                activity = list(self.activity.values())
+            if on_activity is not None:
+                on_activity(activity)
+
         with self.client.start_as_current_observation(name="case14-live-maintenance", as_type="agent",
                                                       input=request) as root:
             self.trace_context = {"trace_id": root.trace_id, "parent_span_id": root.id}
@@ -276,8 +307,11 @@ class Consultation:
             try:
                 with self.client.start_as_current_observation(name="assess-outage-" + self.mode, as_type="tool",
                                                               input=request) as span:
-                    self.assessment, archive = engine.assess_request(self.line_id, self.mode, *self.hour_args)
+                    phase("snapshot")
+                    progress = {"on_stage": phase} if self.mode == "timestral" else {}
+                    self.assessment, archive = engine.assess_request(self.line_id, self.mode, *self.hour_args, **progress)
                     span.update(output=self.assessment)
+                phase("recommendation")
                 if on_assessment is not None:
                     on_assessment(self.view())
                 stream = {"on_text": on_text} if on_text is not None else {}
@@ -285,17 +319,25 @@ class Consultation:
                     self.client, self.assessment, [], recommendation=True, **stream,
                 )
             except Exception as exc:
+                phase(failed=True)
                 self.archive("start", {"status": "failed", "error_type": type(exc).__name__, "assessment": self.assessment,
                                        "simulation": archive})
                 if isinstance(exc, Case14Error):
                     raise
                 raise Case14Error(502, "Grid2Op or the forecast service could not assess the outage.", stage="forecast") from exc
             self.chat.append({"role": "assistant", "content": text})
+            phase("archive")
             if on_recommended is not None:
                 on_recommended(self)  # before archiving: a phone run dials the moment the advice exists
             root.update(output={"recommendation": self.recommendation, "human_decision": "pending"})
-            self.archive("start", {"assessment": self.assessment, "simulation": archive, "recommendation": self.recommendation,
-                                   "chat": self.chat.copy(), "usage": usage, "status": "pending"})
+            try:
+                self.archive("start", {"assessment": self.assessment, "simulation": archive,
+                                       "recommendation": self.recommendation, "chat": self.chat.copy(),
+                                       "usage": usage, "status": "pending"})
+            except Case14Error:
+                phase(failed=True)
+                raise
+            phase()
 
     def answer(self, message, on_text=None):
         if self.outcome is not None:
@@ -379,7 +421,7 @@ def find_run(run_id):
         return RUNS.get(run_id)
 
 
-def handle(action, data, on_text=None, on_assessment=None, on_recommended=None):
+def handle(action, data, on_text=None, on_assessment=None, on_recommended=None, on_activity=None):
     if not isinstance(data, dict):
         raise Case14Error(400, "Invalid JSON request.")
     if action == "start":
@@ -394,7 +436,7 @@ def handle(action, data, on_text=None, on_assessment=None, on_recommended=None):
         client, store = configured_services(mode)
         run = Consultation(line_id, mode, client, store, hour)
         try:
-            run.start(on_text, on_assessment, on_recommended)
+            run.start(on_text, on_assessment, on_recommended, on_activity)
         except Case14Error as exc:
             if run.assessment is not None or run.queue.events:
                 exc.partial = {**run.view(), "session_active": bool(run.queue.events)}

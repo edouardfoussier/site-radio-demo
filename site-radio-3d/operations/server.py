@@ -2,6 +2,7 @@
 import argparse
 from bisect import bisect_right
 from collections import OrderedDict
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from importlib.util import find_spec
 import json
@@ -30,6 +31,8 @@ ROOT = Path(__file__).parent
 SITE = ROOT.parent
 CASE14_CALLS = OperatorCallHandoff()
 sys.path.insert(0, str(SITE.parent.resolve()))  # Grid2Op benchmark package when running server.py directly.
+from benchmarks.power_grid import case14_compare
+
 STATIC_FILES = {
     "/": (ROOT / "operations.html", "text/html; charset=utf-8"),
     "/case14/live": (ROOT / "live-case14.html", "text/html; charset=utf-8"),
@@ -177,6 +180,7 @@ def take_turn(session,token,form,base,here,turn):
 
 class PhoneApproval:
     call_timeout = None
+    case14_voice = False
 
     def phone_briefing(self, approval):
         return approvals.briefing(approval)
@@ -195,7 +199,8 @@ class PhoneApproval:
 
         def prepare():
             try:
-                approval.call["audio"] = spoken(base, " ".join(phone.script(briefing, approval.options)), 45)
+                script = phone.script(briefing, approval.options, case14=self.case14_voice)
+                approval.call["audio"] = spoken(base, " ".join(script), 45)
                 if approval.call["audio"]:
                     for text in (HOLD, UNCLEAR):
                         phrase(base, text)
@@ -217,7 +222,7 @@ class PhoneApproval:
                 status = phone.call_status(approval.call["sid"])
                 if self.approval is not approval:
                     break
-                if status in CALL_STATES:
+                if status in CALL_STATES and (approval.call["status"] != "ending" or status in CALL_ENDED):
                     approval.call["status"] = status
                 if status in CALL_ENDED:
                     break
@@ -227,11 +232,12 @@ class PhoneApproval:
                 approval.call.update(status="failed", error=str(error))
 
 
-def phone_speech(form):
+def phone_speech(form, language="en"):
     speech = form.get("SpeechResult", "").strip()[:500]
     if not speech and form.get("RecordingUrl") and not form.get("Digits", "").strip("hangup"):
         try:
-            speech = voice.transcribe(phone.fetch_recording(form["RecordingUrl"]))[:500]
+            audio = phone.fetch_recording(form["RecordingUrl"])
+            speech = (voice.transcribe(audio) if language == "en" else voice.transcribe(audio, language=language))[:500]
         except (voice.VoiceError, phone.PhoneError):
             return ""
     return speech
@@ -239,17 +245,103 @@ def phone_speech(form):
 
 CASE14_CALL_PROMPT = (
     "You are the Case 14 maintenance advisor for a synthetic power grid in Grid2Op. "
-    "Answer the operator's question in one or two short spoken English sentences using the supplied "
-    "forecast and briefing. State when the data cannot answer a question. The outage is simulated. "
-    "The operator can decide on this call. Set decision to the key of an option only when the operator "
-    "has clearly chosen it: approving or proceeding with the outage, or postponing the maintenance, or "
-    "plainly accepting your recommendation. A question, a doubt, a bare refusal or an unclear sentence "
-    "is not a decision: leave decision null, answer, and ask whether they approve the outage or postpone it. "
-    "Never choose for the operator. The assessment covers the next two hours only; observation.horizons "
-    "gives the peak loading over the first 30, 60, 90 and 120 minutes. When observation.requested_horizon "
-    "is present the operator asked about that part of the window: state its median and prudent peak "
-    "loading in percent exactly as given and name the most loaded line; the dashboard shows the same numbers."
+    "Answer directly in one spoken English sentence of at most 15 words, using at most one number. "
+    "Use the supplied forecast. If it cannot answer, say so briefly. Skip greetings and recaps. "
+    "The operator can decide on this call. Set decision only for a clear approval or postponement. "
+    "Leave decision null for questions, uncertainty, or an unclear answer. Never choose for the operator. "
+    "When requested_horizon is provided, read the median and prudent peaks and their limiting line as supplied."
 )
+SPOKEN_HOURS = {
+    "one": 1, "an": 1, "une": 1, "un": 1, "two": 2, "deux": 2,
+    "three": 3, "trois": 3, "four": 4, "quatre": 4, "five": 5, "cinq": 5,
+    "six": 6, "seven": 7, "sept": 7, "eight": 8, "huit": 8, "nine": 9, "neuf": 9,
+    "ten": 10, "dix": 10, "eleven": 11, "onze": 11, "twelve": 12, "douze": 12,
+}
+HOUR_COUNT = rf"\d+|{'|'.join(SPOKEN_HOURS)}"
+RELATIVE_HOUR = re.compile(rf"\b(?:[123] )?({HOUR_COUNT}) ?(?:hours?|heures?|h)\b")
+DELAY_PREFIX = re.compile(
+    r"\b(?:in|after|better(?: in)?|wait(?:ing)?(?: for)?|dans|attends?|attendre|décaler de|reporter de)$"
+)
+CLOCK_REQUEST = re.compile(
+    rf"\b(?:at|à|pour)\s+({HOUR_COUNT})(?:\s*[:h]\s*(\d{{2}}))?"
+    r"\s*(h(?:eures?)?|a\.?\s*m\.?|p\.?\s*m\.?|o['’]clock)?"
+    r"\s*(?:instead|please|tonight)?[.?!]*$", re.IGNORECASE,
+)
+END_CALL = re.compile(
+    r"(?:(?:ok|okay) )?(?:(?:c est bon )?c est fini|c est bon|(?:tu peux )?raccrocher?|"
+    r"fin de l appel|(?:you can |please )?hang up|end (?:the |this )?call|"
+    r"that s all|we re done|i m done|au revoir|goodbye)(?: merci| thanks| s il te plaît| please)?"
+)
+
+
+def requested_delay(speech, words, current_hour):
+    for match in RELATIVE_HOUR.finditer(words):
+        prefix = words[:match.start()].strip()
+        suffix = words[match.end():].strip()
+        if prefix in {"", "et"} or DELAY_PREFIX.search(prefix) or re.match(r"(?:later|from now|plus tard|better)\b", suffix):
+            number = match[1]
+            return int(number) if number.isdecimal() else SPOKEN_HOURS[number]
+    clock = CLOCK_REQUEST.search(speech.strip())
+    if clock is None:
+        return None
+    number, minute, suffix = clock.groups()
+    hour = int(number) if number.isdecimal() else SPOKEN_HOURS[number.casefold()]
+    period = re.sub(r"[.\s]", "", (suffix or "").lower())
+    if period in {"am", "pm"}:
+        if not 1 <= hour <= 12:
+            return 0
+        hour = hour % 12 + (12 if period == "pm" else 0)
+    if hour > 23 or minute not in {None, "00"}:
+        return 0
+    return (hour - current_hour) % 24
+
+
+def delay_briefing(current, later):
+    if later["status"] == "running":
+        return "Still checking. The result will appear on your dashboard."
+    if later["status"] == "failed":
+        return "I couldn't check that start time."
+    risk_rank = {"go": 0, "caution": 1, "no_go": 2}
+    risk_now, risk_later = risk_rank[current["verdict"]], risk_rank[later["verdict"]]
+    fields = ("stressed_peak_pct", "peak_pct")
+    pairs = ((current.get(field), later.get(field)) for field in fields)
+    peak_now, peak_later = next(
+        ((a, b) for a, b in pairs if a is not None and b is not None), (None, None)
+    )
+    if risk_now != risk_later:
+        better = risk_later < risk_now
+    elif peak_now is not None and peak_now != peak_later:
+        better = peak_later < peak_now
+    else:
+        better = None
+    if better:
+        verdict = "Yes." if later["verdict"] == "go" else "Safer, but still risky."
+    elif better is False:
+        verdict = "No. Waiting increases risk."
+    else:
+        verdict = "No clear improvement."
+    if peak_later is not None:
+        return f"{verdict} Peak load goes from {peak_now:g} to {peak_later:g} percent."
+    return verdict
+
+
+@dataclass
+class Case14VoiceTurn:
+    next_id: str
+    deadline: float
+    ready: threading.Event = field(default_factory=threading.Event)
+    reply: str | None = None
+    end_call: bool = False
+    choice: str | None = None
+
+
+@dataclass
+class Case14DelayComparison:
+    delay_hours: int
+    result: dict
+    ready: threading.Event = field(default_factory=threading.Event)
+
+
 HORIZON_WORDS = [  # checked in order: "an hour and a half" must not be heard as "an hour"
     (90, r"hour and a half|one and a half hours?|1\.5 hours?|\b90 minutes|ninety minutes"),
     (30, r"half an hour|half hour|\b30 minutes|thirty minutes"),
@@ -284,12 +376,79 @@ CASE14_ACCEPT = {"yes", "yes go ahead", "yes please", "follow your recommendatio
 
 class Case14Phone(PhoneApproval):
     call_timeout = 300
+    answer_timeout = 30
+    case14_voice = True
 
     def __init__(self, consultation):
         self.run = consultation
         self.lock = consultation.lock
         self.approval = self.caller = None
         self.call = None
+        self.comparison: Case14DelayComparison | None = None
+        self.comparisons: dict[int, Case14DelayComparison] = {}
+        self.preview_revision = 0
+        self.focus_requested = False
+        self.answer_id = secrets.token_urlsafe(12)
+        self.answers: dict[str, Case14VoiceTurn] = {}
+        self.turn_lock = threading.Lock()
+
+    def compare_later(self, comparison):
+        delay_hours = comparison.delay_hours
+        target_hour = comparison.result["hour"]
+        forecast_ready = False
+        args = {"line_id": self.run.line_id, "start": f"{target_hour:02d}:00", "delay_hours": delay_hours}
+
+        def on_forecast(model):
+            nonlocal forecast_ready
+            with self.lock:
+                forecast_ready = True
+                self.run.record_activity(f"phone-forecast-{delay_hours}", "tool", "Timestral",
+                                         f"Received the demand and generation forecast from {model}.", "done",
+                                         tool="timestral.forecast", arguments=args)
+                self.run.record_activity(f"phone-delay-{delay_hours}", "tool", "Grid2Op",
+                                         "Simulating the two-hour outage.", "running",
+                                         tool="grid2op.assess_outage", arguments=args)
+
+        try:
+            result = {"status": "ready", **case14_compare.assess_delayed_outage(
+                self.run.line_id, self.run.hour, delay_hours, on_forecast=on_forecast,
+            )}
+        except Exception:
+            result = {"status": "failed", "hour": target_hour}
+        with self.lock:
+            comparison.result = {**result, "delay_hours": delay_hours}
+            if result["status"] == "ready":
+                verdict = {"go": "Go", "caution": "Caution", "no_go": "No go"}[result["verdict"]]
+                peak = result.get("stressed_peak_pct")
+                content = verdict + (f" · Prudent peak {peak:g}%." if peak is not None else ".")
+                self.run.record_activity(f"phone-delay-{delay_hours}", "tool", "Grid2Op", content, "done",
+                                         tool="grid2op.assess_outage", arguments=args)
+                if self.comparison is comparison:
+                    self.record_preview(comparison)
+            else:
+                key, label, tool = (("phone-delay", "Grid2Op", "grid2op.assess_outage") if forecast_ready
+                                    else ("phone-forecast", "Timestral", "timestral.forecast"))
+                self.run.record_activity(f"{key}-{delay_hours}", "tool", label,
+                                         f"Could not assess the outage at {target_hour:02d}:00.", "failed",
+                                         tool=tool, arguments=args)
+            comparison.ready.set()
+
+    def record_preview(self, comparison):
+        preview_hour = comparison.result["hour"]
+        self.run.record_activity(f"phone-preview-{self.preview_revision}", "tool", "Dashboard",
+                                 "Selected the outage preview.", "done", tool="dashboard.preview_outage",
+                                 arguments={"line_id": self.run.line_id, "start": f"{preview_hour:02d}:00"})
+
+    def focused_line(self):
+        if not self.focus_requested or self.run.choice:
+            return None
+        evidence = self.run.assessment
+        if self.comparison:
+            if self.comparison.result["status"] != "ready":
+                return None
+            evidence = self.comparison.result
+        field = "stressed_critical_line" if evidence["verdict"] == "caution" else "critical_line"
+        return evidence.get(field)
 
     def start(self):
         line = phone.settings()
@@ -310,11 +469,18 @@ class Case14Phone(PhoneApproval):
         self.ask(approval)
 
     def view(self):
-        return {key: self.call[key] for key in ("status", "to", "error")}
+        return {**{key: self.call[key] for key in ("status", "to", "error")},
+                "comparison": self.comparison.result if self.comparison else None, "focused_line": self.focused_line(),
+                "comparison_pending": any(job.result["status"] == "running" for job in self.comparisons.values()),
+                "preview_revision": self.preview_revision}
 
     def phone_briefing(self, approval):
-        return (f"This is the Case 14 maintenance briefing for line {self.run.line_id} at {self.run.hour:02d}:00. "
-                f"The outage is simulated in Grid2Op. {approval.reason} You can decide on this call.")
+        action = "Postpone" if self.run.recommendation == "postpone" else "Proceed"
+        peak = self.run.assessment.get("stressed_peak_pct")
+        if peak is None:
+            peak = self.run.assessment.get("peak_pct")
+        load = f" Peak load {peak:g} percent." if peak is not None else ""
+        return f"Case 14 simulation, line {self.run.line_id} at {self.run.hour:02d}:00. {action}.{load}"
 
     def ring(self, approval, base):
         try:
@@ -333,33 +499,216 @@ class Case14Phone(PhoneApproval):
             with LOCK:
                 PENDING.pop(approval.token, None)
 
-    def hear(self, approval, form):
-        choice = phone.parse_choice({"Digits": form.get("Digits")}, approval.options)
-        if choice == "repeat":
-            return None, None
-        if choice:
-            return choice, None
-        speech = phone_speech(form)
-        phrase = "" if "?" in speech else " ".join(re.findall(r"[a-z0-9]+", speech.lower()))
-        if phrase in {"repeat", "repeat please"}:
-            return None, None
-        # A plain statement of one option decides at once; a question that mentions an option does not.
-        for option, (_, _, words) in zip(approval.options, CASE14_CHOICES):
-            if phrase in words:
-                return option["key"], None
-        if phrase in CASE14_ACCEPT:
-            return next(o["key"] for o in approval.options if o["recommended"]), None
-        say = "Tell me whether you approve the outage or postpone the maintenance, or ask me about the forecast."
+    def answer_url(self, approval, base, turn_id):
+        return f"{base}/phone/answer?approval={approval.token}&turn={turn_id}"
+
+    def reply_recorded(self, approval):
+        return bool(approval.call.get("audio")) and voice.listens()
+
+    def prompt(self, approval, base, turn_id):
+        return phone.prompt_twiml(self.phone_briefing(approval), approval.options,
+                                  self.answer_url(approval, base, turn_id),
+                                  play=approval.call.get("audio"), record=self.reply_recorded(approval), case14=True)
+
+    def answer(self, approval, form, base, turn_id):
+        with self.turn_lock:
+            if self.approval is not approval:
+                return phone.message_twiml("This request is already closed. Goodbye.")
+            turn = self.answers.get(turn_id)
+            first_request = turn is None
+            if first_request:
+                if turn_id != self.answer_id:
+                    return phone.message_twiml("This request is already closed. Goodbye.")
+                # Keep the previous reply so a retried webhook cannot repeat a voice command.
+                if len(self.answers) == 2:
+                    del self.answers[next(iter(self.answers))]
+                turn = Case14VoiceTurn(secrets.token_urlsafe(12), time.monotonic() + self.answer_timeout)
+                self.answers[turn_id] = turn
+                threading.Thread(target=self.prepare_answer, args=(approval, form, base, turn), daemon=True).start()
+
+        # Fast commands keep their immediate reply. Slow work runs outside the webhook deadline.
+        turn.ready.wait(.25)
+        with self.turn_lock:
+            if self.approval is not approval:
+                return phone.message_twiml("This request is already closed. Goodbye.")
+            if turn.choice is not None and turn.reply is None and turn.ready.is_set():
+                turn.reply = self.start_phone_decision(approval, base, turn)
+            if turn.reply is None and time.monotonic() >= turn.deadline:
+                say = "Goodbye." if turn.end_call else "That took too long. Try again."
+                turn.reply = (phone.message_twiml(say) if turn.end_call else
+                              phone.reply_twiml(say, approval.options, self.answer_url(approval, base, turn.next_id),
+                                                record=self.reply_recorded(approval), case14=True))
+                self.run.record_activity(f"phone-reply-{turn.next_id}", "assistant", "Site Radio · Phone", say)
+            if turn.reply is not None:
+                if turn_id == self.answer_id:
+                    self.answer_id = turn.next_id
+                    if turn.end_call:
+                        self.call["status"] = "ending"
+                        self.run.record_activity(f"phone-hangup-{turn.next_id}", "tool", "Twilio",
+                                                 "Hangup sent to Twilio.", "done", tool="twilio.hangup")
+                return turn.reply
+        return phone.wait_twiml(self.answer_url(approval, base, turn_id), announce=first_request)
+
+    def prepare_answer(self, approval, form, base, turn):
+        url = self.answer_url(approval, base, turn.next_id)
+        try:
+            digit_choice = phone.parse_choice({"Digits": form.get("Digits")}, approval.options)
+            if digit_choice == "repeat":
+                say, author = "", "Site Radio · Phone"
+            elif digit_choice:
+                with self.lock:
+                    if self.approval is approval and time.monotonic() < turn.deadline:
+                        self.run.record_activity(f"phone-question-{turn.next_id}", "user", "You · Phone",
+                                                 f"Keypad {digit_choice}")
+                        turn.choice = digit_choice
+                say, author = "", "Site Radio · Phone"
+            else:
+                speech = phone_speech(form, None)
+                say, author = self.hear(approval, speech, turn)
+            if turn.choice is not None:
+                turn.ready.set()
+                return
+            if turn.end_call:
+                reply = phone.message_twiml(say)
+            elif say:
+                timeout = min(8, turn.deadline - time.monotonic() - .25)
+                audio = spoken(base, say, timeout) if timeout > 0 and approval.call.get("audio") else None
+                reply = phone.reply_twiml(say, approval.options, url, play=audio,
+                                          record=self.reply_recorded(approval), case14=True)
+            else:
+                reply = self.prompt(approval, base, turn.next_id)
+        except Exception:
+            say, author = "I didn't get an answer. Try again.", "Site Radio · Phone"
+            reply = phone.reply_twiml(say, approval.options, url, record=self.reply_recorded(approval), case14=True)
+        with self.turn_lock:
+            if turn.reply is None and self.approval is approval and time.monotonic() < turn.deadline:
+                turn.reply = reply
+                self.run.record_activity(f"phone-reply-{turn.next_id}", "assistant", author,
+                                         say or self.phone_briefing(approval))
+        turn.ready.set()
+
+    def start_phone_decision(self, approval, base, voice_turn):
+        name = secrets.token_urlsafe(16)
+        result = {"done": threading.Event(), "twiml": phone.message_twiml("Please check the dashboard."),
+                  "call_sid": approval.call.get("sid")}
+        with LOCK:
+            TURNS[name] = result
+            if len(TURNS) > 64:
+                TURNS.popitem(last=False)
+        threading.Thread(target=self.complete_phone_decision, args=(approval, voice_turn, result), daemon=True).start()
+        return phone.hold_twiml("Simulating your choice.", f"{base}/phone/result?turn={name}")
+
+    def complete_phone_decision(self, approval, voice_turn, result):
+        try:
+            with self.lock:
+                if self.approval is not approval:
+                    return
+                choice = approval.tool(voice_turn.choice)
+                key = f"phone-decision-{voice_turn.next_id}"
+                args = {"line_id": self.run.line_id, "choice": choice}
+                self.run.record_activity(key, "tool", "Grid2Op", "Simulating the phone decision.", "running",
+                                         tool="grid2op.simulate_choice", arguments=args)
+                say = self.resolve(voice_turn.choice, "phone")
+                succeeded = self.run.choice == choice
+                self.run.record_activity(key, "tool", "Grid2Op", say, "done" if succeeded else "failed",
+                                         tool="grid2op.simulate_choice", arguments=args)
+                self.run.record_activity(f"phone-reply-{voice_turn.next_id}", "assistant", "Site Radio · Phone", say)
+                result["twiml"] = phone.message_twiml(say)
+        finally:
+            result["done"].set()
+
+    def request_delay_comparison(self, delay_hours):
+        comparison = self.comparisons.get(delay_hours)
+        self.run.focus = None
+        self.preview_revision += 1
+        if comparison is None or comparison.result["status"] == "failed":
+            target_hour = (self.run.hour + delay_hours) % 24
+            comparison = Case14DelayComparison(delay_hours, {
+                "status": "running", "delay_hours": delay_hours, "hour": target_hour,
+            })
+            self.comparisons[delay_hours] = comparison
+            self.run.record_activity(f"phone-forecast-{delay_hours}", "tool", "Timestral",
+                                     "Forecasting demand and generation.", "running", tool="timestral.forecast",
+                                     arguments={"line_id": self.run.line_id, "start": f"{target_hour:02d}:00",
+                                                "delay_hours": delay_hours})
+            threading.Thread(target=self.compare_later, args=(comparison,), daemon=True).start()
+        if self.comparison is not comparison:
+            self.focus_requested = False
+            self.comparison = comparison
+        if comparison.result["status"] == "ready":
+            self.record_preview(comparison)
+        return comparison
+
+    def voice_command(self, words, turn):
+        if END_CALL.fullmatch(words):
+            turn.end_call = True
+            return "Goodbye."
+        if re.fullmatch(r"(?:montre(?: moi| nous)?|affiche|surligne) la ligne(?: critique)?(?: s il te pla[iî]t)?"
+                        r"|show me the (?:critical )?line", words):
+            self.focus_requested = True
+            focused = self.focused_line()
+            if focused is not None:
+                self.run.record_activity(f"phone-focus-{turn.next_id}", "tool", "Schematic",
+                                         f"Highlighted line {focused}.", "done", tool="dashboard.highlight_line",
+                                         arguments={"line_id": focused})
+                return f"Line {focused} is highlighted."
+            if self.comparison and self.comparison.result["status"] == "running":
+                self.run.record_activity(f"phone-focus-{turn.next_id}", "tool", "Schematic",
+                                         "Requested a highlight when the comparison is ready.", "done")
+                return "I'll highlight it when ready."
+            return "No limiting line found."
+        if words in {"repeat", "repeat please"}:
+            return ""
+        return None
+
+    def hear(self, approval, speech, turn):
+        author = "Site Radio · Phone"
+        words = " ".join(re.findall(r"\w+", speech.casefold()))
+        is_question = "?" in speech or bool(re.match(r"^(?:why|what|when|where|how|should|could|would|is|est ce|pourquoi|comment)\b", words))
+        delay_hours = requested_delay(speech, words, self.run.hour)
+        comparison = None
+        horizon = None
+        with self.lock:
+            if self.approval is not approval or time.monotonic() >= turn.deadline:
+                return "", author
+            if speech:
+                self.run.record_activity(f"phone-question-{turn.next_id}", "user", "You · Phone", speech)
+            if delay_hours is not None:
+                if delay_hours not in case14_compare.DELAY_HOURS:
+                    return "Choose a whole hour one to three hours later.", author
+                comparison = self.request_delay_comparison(delay_hours)
+            else:
+                command = self.voice_command(words, turn)
+                if command is not None:
+                    return command, author
+                if not is_question:
+                    for option, (_, _, phrases) in zip(approval.options, CASE14_CHOICES):
+                        if words in phrases or (words in CASE14_ACCEPT and option["recommended"]):
+                            turn.choice = option["key"]
+                            return "", author
+            assessment = {**self.run.assessment, "delay_comparisons": [
+                candidate.result for candidate in self.comparisons.values() if candidate.result["status"] == "ready"
+            ]}
+            if comparison is None:
+                minutes = horizon_asked(speech)
+                horizon = next((row for row in assessment.get("horizons", []) if row["minutes"] == minutes), None)
+                if horizon is not None:
+                    self.run.focus = minutes
+                    self.comparison = None
+                    self.focus_requested = False
+                    assessment["requested_horizon"] = horizon
+            dialogue = approval.dialogue[-8:]
+            use_mistral = bool(speech and comparison is None and mistral_available())
+            if use_mistral:
+                self.run.record_activity(f"phone-reply-{turn.next_id}", "assistant", "Mistral Large 4 · Phone",
+                                         "Preparing a reply…", "running")
+        say = horizon_sentence(horizon) if horizon else "Ask about the outage."
         decision = None
-        observation = self.run.assessment
-        minutes = horizon_asked(speech)
-        row = next((h for h in observation.get("horizons") or [] if h["minutes"] == minutes), None)
-        if row:
-            # The dashboard switches to the same part of the window while the agent reads its numbers.
-            self.run.focus = minutes
-            observation = dict(observation, requested_horizon=row)
-            say = horizon_sentence(row)
-        if speech and mistral_available():
+        if comparison is not None:
+            comparison.ready.wait(max(0, turn.deadline - time.monotonic() - 2))
+            with self.lock:
+                say = delay_briefing(self.run.assessment, comparison.result)
+        elif use_mistral:
             try:
                 if self.caller is None:
                     from call_agent import CallAgent
@@ -369,15 +718,19 @@ class Case14Phone(PhoneApproval):
                     trace_context=self.run.trace_context, name="case14-phone-question", as_type="generation",
                     model=MODEL, input=speech,
                 ) as span:
-                    say, decision = self.caller.reply(self.phone_briefing(approval), observation,
-                                                      approval.options, approval.dialogue[-8:], speech)
+                    say, decision = self.caller.reply(self.phone_briefing(approval), assessment,
+                                               approval.options, dialogue, speech)
                     span.update(output={"say": say, "decision": decision})
                 self.run.client.flush()
+                author = "Mistral Large 4 · Phone"
             except Exception:
                 pass
-        if speech:
-            approval.dialogue.append({"operator": speech, "agent": say})
-        return (decision, None) if decision else (None, say)
+        with self.lock:
+            if speech and self.approval is approval and time.monotonic() < turn.deadline:
+                approval.dialogue.append({"operator": speech, "agent": say})
+                if not is_question and horizon is None and decision in {option["key"] for option in approval.options}:
+                    turn.choice = decision
+        return say, author
 
     def resolve(self, key, channel):
         """The operator decided on the call: simulate that choice at once, as a click on the dashboard would."""
@@ -616,7 +969,11 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type",kind)
         self.send_header("Content-Length",str(len(body)))
         self.send_header("Cache-Control","no-store")
-        self.end_headers(); self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            self.close_connection = True
 
     def live_case14(self, action, data=None):
         streaming = action in {"start", "chat"} and "application/x-ndjson" in self.headers.get("Accept", "")
@@ -650,6 +1007,7 @@ class Handler(BaseHTTPRequestHandler):
                     on_assessment=lambda run: emit({"type": "assessment", "data": run}),
                     on_recommended=(call_on_recommendation if action == "start" and data.get("mode") == "timestral"
                                     and data.get("call") is True else None),
+                    on_activity=lambda activity: emit({"type": "activity", "data": activity}),
                 )
             else:
                 result = case14_live.handle(action, data)
@@ -731,6 +1089,11 @@ class Handler(BaseHTTPRequestHandler):
             # The reply to an operator turn, prepared in the background since /phone/answer.
             name=params.get("turn",[""])[0]
             with LOCK: turn=TURNS.get(name)
+            if turn is not None and "call_sid" in turn:
+                sid = turn["call_sid"]
+                callback_sid = form.get("CallSid")
+                if (signature is None and (not sid or callback_sid != sid)) or (sid and callback_sid and callback_sid != sid):
+                    return self.send({}, 403)
             tries=int(params["n"][0]) if params.get("n",[""])[0].isdigit() else 0
             if turn is None: reply=closed
             elif turn["done"].wait(10): reply=turn["twiml"]
@@ -743,15 +1106,32 @@ class Handler(BaseHTTPRequestHandler):
             # The operator picked up: give the voice a few more seconds before falling back to Twilio's.
             waiting=session.approval
             if waiting and waiting.token==token and waiting.call.get("ready"): waiting.call["ready"].wait(9)
-        if session:
+        if isinstance(session, Case14Phone):
+            approval = session.approval
+            if not approval or approval.token != token:
+                return self.send(closed.encode(), kind="text/xml; charset=utf-8")
+            # Trial callbacks must match the specific outgoing call as well as the account and token.
+            sid = approval.call["sid"]
+            callback_sid = form.get("CallSid")
+            if (signature is None and (not sid or callback_sid != sid)) or (sid and callback_sid and callback_sid != sid):
+                return self.send({}, 403)
+            if path == "/phone/prompt":
+                with session.lock:
+                    if session.approval is approval:
+                        reply = session.prompt(approval, line["public_url"], session.answer_id)
+                        session.run.record_activity("phone-briefing", "assistant", "Case 14 briefing · Phone",
+                                                    session.phone_briefing(approval))
+            if path == "/phone/answer":
+                if phone.confidence(form) < .5 and not form.get("Digits"):
+                    mine = bool(approval.call.get("audio"))
+                    reply = phone.reply_twiml(UNCLEAR, approval.options, base + self.path,
+                                              play=phrase(base, UNCLEAR) if mine else None,
+                                              record=session.reply_recorded(approval), case14=True)
+                else:
+                    reply = session.answer(approval, form, base, params.get("turn", [""])[0])
+        elif session:
             with session.lock:
                 a=session.approval
-                if a and a.token == token and isinstance(session, Case14Phone):
-                    # Trial callbacks must match the specific outgoing call as well as the account and token.
-                    if signature is None and (not a.call["sid"] or form.get("CallSid") != a.call["sid"]):
-                        return self.send({}, 403)
-                    if form.get("CallSid") and a.call["sid"] and form["CallSid"] != a.call["sid"]:
-                        return self.send({}, 403)
                 if a and a.token==token and path=="/phone/prompt":
                     reply=phone.prompt_twiml(session.phone_briefing(a),a.options,f"{line['public_url']}/phone/answer?approval={token}",play=a.call.get("audio"),record=bool(a.call.get("audio")) and voice.listens())
                 elif a and a.token==token:

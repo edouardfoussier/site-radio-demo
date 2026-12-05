@@ -52,10 +52,12 @@ def speak(text: str, timeout: float = 20) -> bytes:
     return base64.b64decode(data)
 
 
-def transcribe(audio: bytes, name: str = "answer.wav", timeout: float = 8) -> str:
+def transcribe(audio: bytes, name: str = "answer.wav", timeout: float = 8, language: str | None = "en") -> str:
     """What the operator said in a recording."""
     boundary = secrets.token_hex(16)
-    fields = {"model": os.getenv("SITE_RADIO_STT_MODEL", "voxtral-mini-transcribe-3"), "language": "en"}
+    fields = {"model": os.getenv("SITE_RADIO_STT_MODEL", "voxtral-mini-transcribe-3")}
+    if language is not None:
+        fields["language"] = language
     parts = [
         f'--{boundary}\r\nContent-Disposition: form-data; name="{key}"\r\n\r\n{value}\r\n'.encode()
         for key, value in fields.items()

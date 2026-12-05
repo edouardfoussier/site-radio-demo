@@ -57,7 +57,7 @@ def _say(text: str) -> str:
     return f"<Say {VOICE}>{escape(text)}</Say>"
 
 
-def _listen(lines: list[str], options: list[dict], action_url: str, record: bool = False) -> str:
+def _listen(lines: list[str], options: list[dict], action_url: str, record: bool = False, *, case14: bool = False) -> str:
     """Speak, then take the operator's turn: Twilio transcribes it, or records it for Voxtral."""
     silence = _say("I did not get an answer. The decision stays open on the dashboard. Goodbye.") + "<Hangup/></Response>"
     head = '<?xml version="1.0" encoding="UTF-8"?><Response>'
@@ -72,9 +72,20 @@ def _listen(lines: list[str], options: list[dict], action_url: str, record: bool
     hints = ", ".join(filter(None, [hints, "yes, no, approve, go ahead, repeat", *(o["label"] for o in options)]))
     # Listen only once the agent has finished: a Gather around the speech takes line echo as an answer.
     gather = 'input="dtmf speech" numDigits="1"' if options else 'input="speech"'
+    recognition = f'speechModel="phone_call" {VOICE}'
+    speech_timeout = "auto"
+    if case14 or not options:
+        locale = os.getenv("SITE_RADIO_PHONE_LANGUAGE", "").strip() or "en-US"
+        recognition = f"language={quoteattr(locale)}"
+        speech_timeout = "1"
+        hints = ("one hour later, in two hours, in three hours, show me the critical line"
+                 if locale.startswith("en") else "dans une heure, dans deux heures, dans trois heures, montre-moi la ligne")
+        hints += ", hang up, that's all, c'est bon c'est fini, raccroche"
+        if options:
+            hints += ", approve the outage, postpone the maintenance"
     return (
         head + "".join(lines)
-        + f'<Gather {gather} timeout="8" speechTimeout="auto" speechModel="phone_call" {VOICE} '
+        + f'<Gather {gather} timeout="8" speechTimeout="{speech_timeout}" {recognition} '
         f'action={quoteattr(action_url)} method="POST" hints={quoteattr(hints)}></Gather>' + silence
     )
 
@@ -83,31 +94,41 @@ def _play(url: str) -> str:
     return f"<Play>{escape(url)}</Play>"
 
 
-def script(briefing: str, options: list[dict]) -> list[str]:
+def script(briefing: str, options: list[dict], *, case14: bool = False) -> list[str]:
     """Everything the agent says when the operator picks up, one sentence group per entry."""
     lines = [briefing]
     for option in options:
         # Only the recommendation carries its forecast; the operator can ask about the others.
         detail = f" {option['detail']}" if option.get("detail") and option.get("recommended") else ""
         lines.append(f"Option {option['key']}: {option['label']}.{detail}")
-    if options:
+    if options and case14:
+        lines.append("Press 1 or 2, or ask a question.")
+    elif options:
         lines.append("How do you want to proceed? Say yes, no, or an option number, or ask me a question. "
                      "Press 9 to hear this again.")
     else:
-        lines.append("Ask me a question about the forecast, or hang up and make your decision on the dashboard.")
+        lines.append("Any questions?")
     return lines
 
 
 def prompt_twiml(briefing: str, options: list[dict], action_url: str, play: str | None = None,
-                 record: bool = False) -> str:
+                 record: bool = False, *, case14: bool = False) -> str:
     """The briefing, every option, then the operator's turn. `play` is the same script as audio."""
-    lines = [_play(play)] if play else [_say(line) for line in script(briefing, options)]
-    return _listen(lines, options, action_url, record=record)
+    lines = [_play(play)] if play else [_say(line) for line in script(briefing, options, case14=case14)]
+    return _listen(lines, options, action_url, record=record, case14=case14)
 
 
-def reply_twiml(text: str, options: list[dict], action_url: str, play: str | None = None, record: bool = False) -> str:
+def reply_twiml(text: str, options: list[dict], action_url: str, play: str | None = None, record: bool = False,
+                *, case14: bool = False) -> str:
     """One conversational turn: say `text`, then listen again."""
-    return _listen([_play(play) if play else _say(text)], options, action_url, record=record)
+    return _listen([_play(play) if play else _say(text)], options, action_url, record=record, case14=case14)
+
+
+def wait_twiml(url: str, announce: bool) -> str:
+    """Keep the caller on the line while the server prepares the reply."""
+    message = _say("Checking.") if announce else ""
+    return (f'<Response>{message}<Pause length="4"/>'
+            f'<Redirect method="POST">{escape(url)}</Redirect></Response>')
 
 
 def notice_url(briefing: str, options: list[dict]) -> str:
