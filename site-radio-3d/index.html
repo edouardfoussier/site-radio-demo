@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Site Radio · Simulation 3D</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="vendor/three.min.js"></script><script defer src="simulation.js"></script>
+</head>
+<body>
+<header><div class="brand"><svg viewBox="0 0 34 32" width="32" height="32" aria-hidden="true"><g fill="none" stroke="#62e4bc" stroke-width="2.8" stroke-linecap="round"><circle cx="17" cy="16" r="2" fill="#62e4bc"/><path d="M11 9a9 9 0 0 0 0 14m12-14a9 9 0 0 1 0 14M6 4a16 16 0 0 0 0 24M28 4a16 16 0 0 1 0 24"/></g></svg> Site Radio</div><span class="divider"></span><span class="subbrand">Opérations du data center</span><span class="live"><i></i> Simulation locale</span></header>
+<main><section class="view" aria-label="Vue 3D de la salle">
+<div class="scene-title"><span>HALL 01</span><h1>Installation des serveurs</h1></div>
+<div id="viewport"><div id="markers" aria-hidden="true"></div></div>
+<div class="compass"><button id="resetView" title="Recentrer la caméra">⌖ <span>Recentrer</span></button><span class="orbit-tip">Glisser pour tourner · Molette pour zoomer</span></div>
+</section>
+<aside><div class="aside-head"><span class="section-label">MISSION EN COURS</span><span id="job" class="mono"></span></div>
+<h2 id="phase" aria-live="polite"></h2><p id="desc"></p>
+<div class="progress"><div id="fill"></div></div>
+<div class="metricline"><span>Destination <b id="bay"></b></span><span>Installés <b id="count"></b></span></div>
+<hr><h3>Les deux robots</h3>
+<div class="unit"><span class="unit-id amber">R1</span><div><strong>Rover de transport</strong><small>Apporte le serveur du dépôt.</small></div></div>
+<div class="unit"><span class="unit-id teal">R2</span><div><strong>Robot élévateur</strong><small>Le monte et le glisse dans la baie.</small></div></div>
+<hr><h3>Talkie du superviseur</h3><div class="radio"><span class="wave">▂ ▅ ▃ ▇ ▂</span><span id="msg" aria-live="polite"></span></div>
+<button id="incident" class="incident">Signaler une baie indisponible</button>
+<p><a href="/">Ouvrir la simulation d’exploitation →</a></p>
+<p><a href="incidents.html">Rejouer un incident historique →</a></p>
+</aside></main>
+<footer><button id="play" class="play">Ⅱ &nbsp; Pause</button><button id="speed" title="Changer la vitesse">×1</button><button id="restart" title="Recommencer">↺ <span>Rejouer</span></button><span class="footer-note">Scénario simulé · Transport et insertion sur rails</span></footer>
+</body></html>

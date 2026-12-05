@@ -1,0 +1,14 @@
+[project]
+name = "timestral-api"
+version = "0.1.0"
+description = "OpenAI-style HTTP server around Mistral's Timestral forecasting model."
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115",
+    "numpy>=2.0",
+    "timestral",
+    "uvicorn[standard]>=0.30",
+]
+
+[tool.uv.sources]
+timestral = { git = "https://github.com/mistralai/timestral.git" }

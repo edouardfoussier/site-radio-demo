@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#283a3f">
+  <title>Grid Operations · Site Radio</title>
+  <link rel="stylesheet" href="/live-case14.css">
+  <script defer src="/demos/vendor/three.min.js"></script>
+  <script defer src="/case14-scene.js"></script>
+  <script defer src="/live-case14.js"></script>
+</head>
+<body class="live-grid" data-state="idle" data-contact-mode="desk">
+  <main id="deck">
+    <div id="map-surface" class="map-surface">
+      <div id="grid-scene3d" role="group" aria-label="Interactive 3D power grid" aria-describedby="map-orbit-instructions" tabindex="0"></div>
+      <p id="map-status" role="status">Loading Grid2Op topology…</p>
+      <span id="map-orbit-instructions" class="sr-label">Drag or use arrow keys to orbit the 3D power grid.</span>
+    </div>
+
+    <header class="glass topbar">
+      <a class="wordmark" href="/" aria-label="Site Radio home"><span class="beacon" aria-hidden="true"></span>Site Radio</a>
+      <div class="location">Grid2Op <span>/</span> case14 <span id="map-counts"></span></div>
+      <a class="nav-link" href="/case14">Recorded runs ↗</a>
+      <a class="nav-link results-link" href="/case14/resultats">Results &amp; architecture ↗</a>
+
+      <form class="live-controls" id="start-form">
+        <select id="live-line" aria-label="Maintenance line">
+          <option value="19">Line 19 · 18:00</option>
+          <option value="12">Line 12 · 06:00</option>
+        </select>
+        <button class="primary" type="submit" id="start-live">Run simulation</button>
+      </form>
+
+      <div class="contact-modes" role="group" aria-label="Operator contact mode">
+        <button type="button" id="contact-desk" aria-pressed="true" aria-controls="chat-hud">on desk</button>
+        <button type="button" id="contact-go" aria-pressed="false" aria-controls="chat-hud" title="Request a phone call to Matteo about this line" aria-describedby="contact-help">on the go</button>
+        <span id="contact-help" class="sr-label">Request a phone call to Matteo about the selected line.</span>
+      </div>
+      <div class="hud-toggles">
+        <button type="button" id="toggle-schematic" aria-controls="schematic-hud" aria-pressed="true">Schematic</button>
+        <button type="button" id="toggle-chat" aria-controls="chat-hud" aria-pressed="true">Chat</button>
+        <button type="button" id="toggle-fullscreen" aria-label="Fullscreen" aria-pressed="false" title="Fullscreen" hidden>
+          <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M6 2H2v4m8-4h4v4M2 10v4h4m8-4v4h-4"/></svg>
+        </button>
+      </div>
+
+      <div class="camera-buttons" id="map-camera-tools" role="group" aria-label="3D camera" hidden>
+        <button type="button" id="map-zoom-out" aria-label="Zoom out" title="Zoom out">−</button>
+        <button type="button" id="map-zoom-in" aria-label="Zoom in" title="Zoom in">+</button>
+        <button type="button" id="map-camera-reset" aria-label="Reset camera" title="Reset camera">⌖</button>
+      </div>
+    </header>
+
+    <div class="left-hud">
+      <aside class="glass telemetry-hud" id="telemetry-hud" aria-label="Forecast comparison and status">
+        <section id="alert-banner" data-state="idle" role="status" aria-live="polite" aria-atomic="true">
+          <span class="alert-icon" aria-hidden="true"></span>
+          <div class="alert-copy">
+            <h1 id="alert-title">Idle</h1>
+            <p id="alert-detail">Run analysis to evaluate the 2-hour outage.</p>
+          </div>
+        </section>
+        <p id="live-status" role="status" aria-live="polite"></p>
+        <div id="archive-notice" hidden>
+          <p id="archive-status" role="status"></p>
+          <button type="button" id="retry-archive">Retry archive</button>
+        </div>
+
+        <div class="compare-panel">
+          <div class="panel-title"><span class="dot"></span>Predicted peak load</div>
+          <div class="compare-cards">
+            <div class="mode-card">
+              <div class="mode-head"><h3>With Timestral</h3><div class="mode-peak" id="peak-timestral">—</div></div>
+              <div class="meter" aria-hidden="true"><span id="meter-timestral"></span><i></i></div>
+              <p id="detail-timestral">Median & prudent scenario</p>
+            </div>
+            <div class="mode-card">
+              <div class="mode-head"><h3>Persistence</h3><div class="mode-peak" id="peak-persistence">—</div></div>
+              <div class="meter" aria-hidden="true"><span id="meter-persistence"></span><i></i></div>
+              <p id="detail-persistence">Last reading carried forward</p>
+            </div>
+          </div>
+          <div class="meter-legend"><span>0–<span id="meter-max">150%</span></span><span class="limit-key">Limit 100%</span></div>
+        </div>
+
+        <div class="map-key">
+          <span><i class="key-node" aria-hidden="true"></i>Substation</span>
+          <span><i class="key-line" aria-hidden="true"></i><b id="key-request">Requested line</b></span>
+          <span id="critical-key" hidden><i class="key-line critical" aria-hidden="true"></i><b id="key-critical">Predicted peak</b></span>
+        </div>
+        <p id="map-view-note" role="status" hidden></p>
+      </aside>
+
+      <section class="glass schematic-hud" id="schematic-hud" aria-label="2D grid schematic">
+        <div class="hud-head">
+          <div class="panel-title"><span class="dot"></span>2D Schematic</div>
+          <button type="button" class="icon-close" id="close-schematic" aria-label="Hide 2D schematic">×</button>
+        </div>
+        <div class="schematic-body">
+          <svg id="grid-map" role="img" aria-labelledby="grid-description" viewBox="0 0 540 240" preserveAspectRatio="xMidYMid meet">
+            <title id="grid-description">Simulated power grid schematic</title>
+          </svg>
+        </div>
+      </section>
+    </div>
+
+    <section class="glass chat-hud" id="chat-hud" aria-labelledby="agent-title">
+      <div class="hud-head">
+        <div class="panel-title"><span class="dot amber"></span><span id="agent-title">Operator chat</span></div>
+        <span class="model-name">Mistral Large 4</span>
+        <a id="live-trace" class="trace-link" target="_blank" rel="noopener noreferrer" hidden>Trace ↗</a>
+        <button type="button" class="icon-close" id="close-chat" aria-label="Minimize chat">×</button>
+      </div>
+
+      <div id="call-panel" hidden>
+        <h2>Call Matteo</h2>
+        <p id="call-status" role="status" aria-live="polite"></p>
+        <button type="button" id="retry-call" hidden>Retry call request</button>
+      </div>
+      <div id="chat-feed" role="log" aria-label="Conversation with Mistral Large 4" aria-live="polite">
+        <p class="agent-placeholder">Run the simulation to receive the agent’s recommendation.</p>
+      </div>
+
+      <p id="case14-phone-status" role="status" hidden></p>
+      <div class="decision-zone" id="operator-zone" hidden>
+        <p id="action-hint">Choose an action for the next two simulated hours.</p>
+        <div class="decision-actions">
+          <button type="button" id="choice-postpone">Postpone</button>
+          <button type="button" id="choice-proceed">Approve outage</button>
+        </div>
+      </div>
+
+      <div class="outcome-box" id="live-outcome" aria-live="polite" hidden>
+        <strong id="outcome-label"></strong>
+        <p id="outcome-data"></p>
+      </div>
+
+      <form id="question-form">
+        <label class="sr-label" for="operator-question">Ask Mistral about this outage</label>
+        <input id="operator-question" type="text" maxlength="500" placeholder="Ask Mistral about this outage…" disabled>
+        <button type="submit" id="send-question" disabled>Send</button>
+      </form>
+    </section>
+  </main>
+</body>
+</html>

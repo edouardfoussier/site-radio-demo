@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-labelledby="titre description">
+<title id="titre">Flux de la simulation case14</title>
+<desc id="description">La demande de maintenance est évaluée sur deux prévisions. Grid2Op calcule le risque, Mistral conseille, l’opérateur choisit et Grid2Op simule son choix. Le serveur archive les événements dans ClickHouse et transmet les traces à Langfuse.</desc>
+<rect x="0" y="0" width="1600" height="900" rx="0" fill="#101c1d" stroke="none" stroke-width="1.5"/>
+<text x="56" y="73" fill="#f2f6f1" font-family="Arial, Helvetica, sans-serif" font-size="49" font-weight="700">Du risque prévu à la décision humaine</text>
+<text x="57" y="114" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="400">Un clic sur le tableau de bord compare deux prévisions pour une même intervention de deux heures.</text>
+<rect x="56" y="149" width="432" height="146" rx="14" fill="#19292a" stroke="#3f5855" stroke-width="1.5"/>
+<rect x="76" y="169" width="28" height="4" rx="2" fill="#83c9e8" stroke="none" stroke-width="1.5"/>
+<text x="76" y="207" fill="#f2f6f1" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700">Historique Grid2Op</text>
+<text x="76" y="242" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="400">Réseau case14 simulé</text>
+<text x="76" y="270" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="400">Consommation et production</text>
+<rect x="549" y="149" width="502" height="146" rx="14" fill="#19292a" stroke="#3f5855" stroke-width="1.5"/>
+<text x="569" y="187" fill="#f2f6f1" font-family="Arial, Helvetica, sans-serif" font-size="28" font-weight="700">Deux prévisions en parallèle</text>
+<path d="M569 202h462" fill="none" stroke="#3c5451" stroke-width="1" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="569" y="234" fill="#a2ebc7" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700">Timestral</text>
+<text x="704" y="234" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400">Prévoit les 24 pas suivants</text>
+<text x="569" y="270" fill="#83c9e8" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700">Persistance</text>
+<text x="704" y="270" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="21" font-weight="400">Prolonge la dernière mesure</text>
+<rect x="1112" y="149" width="432" height="146" rx="14" fill="#19292a" stroke="#3f5855" stroke-width="1.5"/>
+<rect x="1132" y="169" width="28" height="4" rx="2" fill="#83c9e8" stroke="none" stroke-width="1.5"/>
+<text x="1132" y="207" fill="#f2f6f1" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700">Grid2Op évalue la coupure</text>
+<text x="1132" y="242" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="400">Calcule les flux sur les lignes</text>
+<text x="1132" y="270" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="400">et les pics de charge prévus.</text>
+<rect x="1112" y="338" width="432" height="146" rx="14" fill="#19292a" stroke="#3f5855" stroke-width="1.5"/>
+<rect x="1132" y="358" width="28" height="4" rx="2" fill="#a2ebc7" stroke="none" stroke-width="1.5"/>
+<text x="1132" y="396" fill="#f2f6f1" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700">Mistral Large 4</text>
+<text x="1132" y="431" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="400">Recommande de reporter</text>
+<text x="1132" y="459" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="400">ou d’autoriser l’intervention.</text>
+<rect x="549" y="338" width="502" height="146" rx="14" fill="#2d2e25" stroke="#3f5855" stroke-width="1.5"/>
+<rect x="569" y="358" width="28" height="4" rx="2" fill="#ffd696" stroke="none" stroke-width="1.5"/>
+<text x="569" y="396" fill="#f2f6f1" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700">L’opérateur décide</text>
+<text x="569" y="431" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="400">Le tableau de bord affiche les deux pics.</text>
+<text x="569" y="459" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="400">L’opérateur dialogue puis choisit.</text>
+<rect x="56" y="338" width="432" height="146" rx="14" fill="#19292a" stroke="#3f5855" stroke-width="1.5"/>
+<rect x="76" y="358" width="28" height="4" rx="2" fill="#a2ebc7" stroke="none" stroke-width="1.5"/>
+<text x="76" y="396" fill="#f2f6f1" font-family="Arial, Helvetica, sans-serif" font-size="29" font-weight="700">Grid2Op simule le choix</text>
+<text x="76" y="431" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="400">Maintient ou déconnecte la ligne,</text>
+<text x="76" y="459" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="400">puis mesure le résultat.</text>
+<path d="M495 222H541" fill="none" stroke="#83c9e8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="533,216 541,222 533,228" fill="none" stroke="#83c9e8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1058 222H1104" fill="none" stroke="#83c9e8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1096,216 1104,222 1096,228" fill="none" stroke="#83c9e8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1105 411H1059" fill="none" stroke="#83c9e8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1067,405 1059,411 1067,417" fill="none" stroke="#83c9e8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M542 411H496" fill="none" stroke="#83c9e8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="504,405 496,411 504,417" fill="none" stroke="#83c9e8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1328.0 301V331" fill="none" stroke="#83c9e8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1322.0,323 1328.0,331 1334.0,323" fill="none" stroke="#83c9e8" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M56 519H1544" fill="none" stroke="#3b504b" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="56" y="572" fill="#f2f6f1" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="700">Suivi de la simulation</text>
+<rect x="519" y="539" width="562" height="53" rx="26" fill="#223934" stroke="#486959" stroke-width="1.5"/>
+<text x="548" y="574" fill="#a2ebc7" font-family="Arial, Helvetica, sans-serif" font-size="25" font-weight="700">Le serveur enregistre chaque consultation</text>
+<path d="M800 593V613M415 635V613H1185V635" fill="none" stroke="#a2ebc7" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="409,629 415,637 421,629" fill="none" stroke="#a2ebc7" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<polyline points="1179,629 1185,637 1191,629" fill="none" stroke="#a2ebc7" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="56" y="649" width="725" height="156" rx="14" fill="#19292a" stroke="#48645c" stroke-width="1.5"/>
+<text x="80" y="693" fill="#f2f6f1" font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="700">ClickHouse</text>
+<text x="80" y="741" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="400">Mesures, prévisions, avis, décisions et résultats.</text>
+<text x="80" y="776" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="400">Le serveur relit la table grid_runs pour le rejeu.</text>
+<rect x="819" y="649" width="725" height="156" rx="14" fill="#19292a" stroke="#48645c" stroke-width="1.5"/>
+<text x="843" y="693" fill="#f2f6f1" font-family="Arial, Helvetica, sans-serif" font-size="32" font-weight="700">Langfuse</text>
+<text x="843" y="741" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="400">Trace les appels aux outils et à Mistral, le chat</text>
+<text x="843" y="776" fill="#bed0c9" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="400">et la simulation du choix humain.</text>
+<text x="77" y="856" fill="#a2ebc7" font-family="Arial, Helvetica, sans-serif" font-size="24" font-weight="400">Le champ trace_id de chaque événement ClickHouse permet d’ouvrir la trace Langfuse correspondante.</text>
+</svg>

@@ -1,0 +1,125 @@
+"""Run alternative maintenance policies on matched episodes of the synthetic case14 grid."""
+from contextlib import closing
+from datetime import datetime, timezone
+
+from . import forecast
+from .world import GridWorld
+
+STARTS = {19: 504, 12: 360}
+INTERVALS = 24
+SEED = 7
+SCENARIO = 0
+
+
+def _world(line_id):
+    if type(line_id) is not int or line_id not in STARTS:
+        raise ValueError('Choose case14 line 19 or 12.')
+    return GridWorld(grid='case14', seed=SEED, scenario=SCENARIO, start=STARTS[line_id],
+                     steps=INTERVALS, profile='normal')
+
+
+def get_topology():
+    """The actual substations, map coordinates and branch endpoints used by Grid2Op."""
+    with closing(_world(19)) as world:
+        grid = world.describe()
+    return {
+        'substations': [
+            {'id': i, 'name': name, 'x': xy[0], 'y': xy[1]}
+            for i, (name, xy) in enumerate(zip(grid['substations'], grid['substation_positions']))
+        ],
+        'lines': [{key: line[key] for key in ('id', 'name', 'from_substation', 'to_substation')}
+                  for line in grid['lines']],
+    }
+
+
+def _percent(value):
+    return round(100 * value, 1) if value is not None else None
+
+
+def _persistence(world, line_id, cutoff):
+    history = world.history()
+    series = []
+    for kind in ('load_mw', 'generation_mw'):
+        for unit_id, readings in enumerate(history[kind]):
+            series.append({'kind': kind, 'unit_id': unit_id, 'history': readings,
+                           'point': [readings[-1]] * INTERVALS})
+    loads = len(history['load_mw'])
+    load_path = forecast.rows([s['point'] for s in series[:loads]])
+    generation_path = forecast.rows([s['point'] for s in series[loads:]])
+    record = {
+        'model': 'persistence', 'created': int(datetime.now(timezone.utc).timestamp()),
+        'cutoff': cutoff, 'cutoff_step': history['readings'] - 1, 'horizon': INTERVALS,
+        'step_minutes': history['step_minutes'], 'series': series,
+    }
+    view = world.assess_outage(line_id, load_path, generation_path)
+    return view, record, {'point': round(sum(load_path[-1]), 2)}
+
+
+def assess_request(line_id, mode):
+    """Provide pre-decision evidence and the complete forecast for archival.
+
+    Only measurements available at the cutoff enter either policy. Each mode uses the
+    same power-flow evaluation of the proposed outage and the same thermal limit.
+    """
+    if mode not in ('timestral', 'persistence'):
+        raise ValueError('Choose timestral or persistence.')
+    with closing(_world(line_id)) as world:
+        initial = world.observe()
+        cutoff = initial['timestamp']
+        if mode == 'timestral':
+            records = []
+            assessed = forecast.assess(world, forecast.Timestral(), line_id, INTERVALS, record=records.append)
+            views = assessed['views']
+            primary, stressed = views['median'], views['stressed']
+            verdict = assessed['verdict']
+            record = records[0]
+            total = assessed['forecast']['total_load_mw']
+            load_at_end = {level: total[level][-1] for level in forecast.LEVELS}
+        else:
+            primary, record, load_at_end = _persistence(world, line_id, cutoff)
+            views, stressed = {'unchanged': primary}, None
+            safe = not primary['grid_failure'] and primary['max_loading_ratio'] is not None and primary['max_loading_ratio'] <= 1
+            verdict = 'go' if safe else 'no_go'
+    evidence = {
+        'grid': 'case14', 'line_id': line_id, 'mode': mode, 'start': STARTS[line_id],
+        'timestamp': cutoff, 'intervals': INTERVALS, 'step_minutes': record['step_minutes'],
+        'model': record['model'], 'verdict': verdict, 'peak_pct': _percent(primary['max_loading_ratio']),
+        'stressed_peak_pct': _percent(stressed['max_loading_ratio']) if stressed else None,
+        'critical_line': primary['most_loaded_line'],
+        'stressed_critical_line': stressed['most_loaded_line'] if stressed else None, 'loading_limit_pct': 100,
+        'grid_failure': primary['grid_failure'], 'stressed_grid_failure': stressed['grid_failure'] if stressed else None,
+        'series_count': len(record['series']), 'total_load_mw_at_end': load_at_end,
+    }
+    return evidence, {'seed': SEED, 'scenario': SCENARIO, 'start': STARTS[line_id], 'initial': initial,
+                      'forecasts': [record], 'outage_views': views}
+
+
+def simulate_choice(line_id, choice):
+    """Reset the native simulator to the same cutoff, then apply the operator's choice."""
+    if choice not in ('postpone', 'proceed'):
+        raise ValueError('Choose postpone or proceed.')
+    with closing(_world(line_id)) as world:
+        transitions = []
+        peak, critical_line = None, None
+        for tick in range(INTERVALS):
+            if tick == 0 and choice == 'proceed':
+                step = world.step('disconnect', expected_tick=tick, line_id=line_id)
+            else:
+                step = world.step('hold', expected_tick=tick)
+            if step['illegal'] or step['ambiguous']:
+                raise RuntimeError('Grid2Op rejected the operator action.')
+            transitions.append(step)
+            observation = step['observation']
+            for line in observation['lines']:
+                ratio = line['loading_ratio']
+                if ratio is not None and (peak is None or ratio > peak):
+                    peak, critical_line = ratio, line['id']
+            if observation['done']:
+                break
+        score = world.score()
+    return {
+        'line_id': line_id, 'choice': choice, 'peak_pct': _percent(peak), 'critical_line': critical_line,
+        'steps_played': score['steps_played'], 'switch_actions': score['switch_actions'],
+        'overloaded_line_steps': score['overloaded_line_steps'], 'end_reason': score['end_reason'],
+        'grid_failure': score['end_reason'] == 'grid_failure', 'intervals': INTERVALS,
+    }, {'seed': SEED, 'scenario': SCENARIO, 'start': STARTS[line_id], 'transitions': transitions, 'score': score}

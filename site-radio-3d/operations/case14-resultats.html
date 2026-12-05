@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#283a3f">
+  <title>Results and architecture · Site Radio</title>
+  <link rel="stylesheet" href="/live-case14.css">
+  <link rel="stylesheet" href="/case14-resultats.css">
+  <script defer src="/case14-resultats.js"></script>
+</head>
+<body class="results">
+  <header class="masthead glass">
+    <div class="masthead-inner">
+      <a class="wordmark" href="/"><span class="beacon" aria-hidden="true"></span>Site Radio</a>
+      <span class="masthead-context">Grid2Op / case14</span>
+      <a class="home-link" href="/case14/live">Back to the operator console</a>
+    </div>
+  </header>
+  <main class="workspace">
+    <header class="intro">
+      <h1>Results and architecture</h1>
+      <nav aria-label="On this page"><a href="#ercot">ERCOT demand</a><a href="#case14">Grid2Op maintenance</a><a href="#architecture">Architecture</a></nav>
+    </header>
+    <section id="ercot" class="chapter glass" aria-labelledby="ercot-heading">
+      <div class="section-header"><div><p class="kicker">Backtest · COAST zone, Texas</p><h2 id="ercot-heading">Forecasting peak demand</h2></div>
+        <p class="period">July 25–30, 2021</p></div>
+      <p class="description">At each cutoff, Timestral uses the previous 192 hourly readings to forecast the next hour. The persistence baseline carries the latest measured demand forward one hour. This simple rule needs no training and shows how much a forecast adds to the latest meter reading.</p>
+      <p id="ercot-status" class="load-state" role="status">Loading recorded forecasts…</p>
+      <div id="ercot-results" hidden>
+        <div class="evidence-grid">
+          <div class="summary-metric"><span class="metric-title">Reduction in mean absolute error</span><strong id="gain"></strong><p id="mae-summary"></p></div>
+          <div class="chart">
+            <div class="chart-heading"><h3>Hourly demand</h3><span>MW</span></div>
+            <svg id="load-plot" viewBox="0 0 640 130" preserveAspectRatio="none" role="img" aria-labelledby="plot-title plot-desc"><title id="plot-title">Observed and forecast demand over six days</title><desc id="plot-desc">The chart shows observed ERCOT demand, the Timestral forecast, the last-value baseline and the high-demand threshold.</desc></svg>
+            <div class="chart-legend"><span class="observed">Observed</span><span class="timestral">Timestral</span><span class="persistence">Last-value baseline</span><span class="threshold">Threshold</span></div>
+          </div>
+        </div>
+        <table class="score-table">
+          <caption class="sr-only">Demand forecast scores over the same six-day window</caption>
+          <thead><tr><th scope="col">Over <span id="hours"></span> hours</th><th scope="col">Timestral</th><th scope="col">Last-value baseline</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Mean absolute error</th><td id="t-mae"></td><td id="p-mae"></td></tr>
+            <tr><th scope="row">Peak hours detected</th><td id="t-detected"></td><td id="p-detected"></td></tr>
+            <tr><th scope="row">Hours with a false alarm</th><td id="t-false"></td><td id="p-false"></td></tr>
+          </tbody>
+        </table>
+        <p class="scope" id="threshold-detail"></p>
+      </div>
+      <div class="sources"><span id="data-source"></span><a href="https://huggingface.co/datasets/autogluon/chronos_datasets/tree/main/ercot">ERCOT / Chronos dataset ↗</a><a href="/api/case14/resultats-ercot">View the backtest data</a></div>
+    </section>
+    <section id="case14" class="chapter glass" aria-labelledby="case14-heading">
+      <div class="section-header"><div><p class="kicker">Grid2Op · synthetic case14 grid</p><h2 id="case14-heading">Evaluating a two-hour line outage</h2></div>
+      <a href="/case14">Replay the decisions ↗</a></div>
+      <p class="description">Each trial uses a grid with 14 substations and 20 lines. Grid2Op calculates the highest loading on any line if the requested line is taken out of service. The baseline holds each load and generator at its latest five-minute reading for all 24 steps. Both forecasts use the same grid and thermal limits. A line is overloaded above 100% of its limit.</p>
+      <div class="grid-evaluation"><div class="chart-heading"><h3>Backtest of all 20 line outages</h3></div>
+        <p>For one two-hour window, the simulator starts from the same grid state and takes each line out of service in turn. Replaying the held-out measurements revealed an overload or grid failure for 11 outages. The other 9 were safe.</p>
+        <table class="score-table"><caption class="sr-only">Decisions to postpone maintenance compared with the Grid2Op replay</caption>
+          <thead><tr><th scope="col">Forecast</th><th scope="col">Unsafe outages detected</th><th scope="col">Safe outages postponed</th></tr></thead>
+          <tbody><tr><th scope="row">Timestral · stress scenario</th><td>11 / 11</td><td>1 / 9</td></tr>
+            <tr><th scope="row">Timestral · median</th><td>10 / 11</td><td>0 / 9</td></tr>
+            <tr><th scope="row">Last-value baseline</th><td>10 / 11</td><td>0 / 9</td></tr>
+            <tr><th scope="row">Same time yesterday</th><td>7 / 11</td><td>0 / 9</td></tr></tbody>
+        </table><div class="sources"><a href="/case14/mesures-grid2op.json">View all 20 replays and their scores</a></div>
+      </div>
+      <h3 class="example-heading">Two recorded maintenance requests</h3>
+      <p id="grid-status" class="load-state" role="status">Loading the two runs from ClickHouse…</p>
+      <div id="grid-runs" class="run-grid"></div>
+      <p class="scope">Each replay checks the forecast against measurements held back until after the decision. These two examples show the operator’s choice for a particular maintenance window.</p>
+    </section>
+    <section id="architecture" class="chapter glass" aria-labelledby="architecture-heading">
+      <div class="section-header"><div><p class="kicker">Architecture · operator console</p><h2 id="architecture-heading">From forecast to operator decision</h2></div></div>
+      <ol class="pipeline">
+        <li><strong>Timestral</strong><p>Forecasts demand and generation using the case14 measurement history.</p></li>
+        <li><strong>Grid2Op</strong><p>Simulates the proposed outage using the Timestral forecast and the last-value baseline.</p></li>
+        <li><strong>Mistral Large 4</strong><p>Reviews peak loading, recommends whether to proceed or postpone, and answers the operator’s questions.</p></li>
+        <li><strong>Operator → Grid2Op</strong><p>The operator postpones or approves maintenance. Grid2Op simulates what happens next.</p></li>
+      </ol>
+      <div class="storage-grid">
+        <div><h3>ClickHouse</h3><p>Stores ERCOT demand by zone, the backtest forecasts and the case14 run records. Each console run links the forecast, recommendation and simulated outcome.</p></div>
+        <div><h3>Langfuse</h3><p>Records model and tool calls for each consultation. The trace ID links the agent’s advice to the corresponding ClickHouse run.</p></div>
+      </div>
+      <p class="scope">The ERCOT backtest measures regional demand forecast accuracy. The grid topology, line limits and simulated consequences of each outage come from Grid2Op.</p>
+    </section>
+  </main>
+</body>
+</html>

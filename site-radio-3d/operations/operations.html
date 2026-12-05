@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Site Radio · Operations</title><link rel="stylesheet" href="/style.css"><script defer src="/three.min.js"></script><script defer src="/hall.js"></script><script defer src="/operations.js"></script></head>
+<body>
+<main id="deck">
+  <div id="hall-scene" aria-label="Interactive data hall"><div id="hall-pins"></div></div>
+  <header class="glass topbar">
+    <div class="wordmark"><span class="beacon" aria-hidden="true"></span>Site Radio</div>
+    <div class="location">Marconi100 <span>/</span> Compute hall</div>
+    <a class="case14-link" href="/case14/live">Grid Operations <span aria-hidden="true">↗</span></a>
+    <time id="clock"></time>
+    <button id="recenter" title="Reset camera" aria-label="Reset camera">⌖</button>
+    <button id="fullscreen" title="Full screen" aria-label="Full screen">⛶</button>
+    <button id="pilot" aria-pressed="false">Control rover</button>
+    <button id="open-chat" aria-haspopup="dialog">Chat</button>
+    <button id="open-settings">Settings</button>
+  </header>
+  <section class="glass telemetry" aria-label="Hall telemetry">
+    <div class="panel-title"><span class="dot"></span>Telemetry</div>
+    <div class="metric" id="power-tile"><div class="metric-label" id="power-label">Power</div><strong id="kw-val">—</strong><small> kW</small><canvas id="kw-plot" aria-hidden="true"></canvas><div class="meta" id="energy-meta"></div></div>
+    <div class="metric"><div class="metric-label">Peak temp</div><strong id="temp-val">—</strong><small> °C</small><canvas id="temp-plot" aria-hidden="true"></canvas><div class="meta" id="temp-meta"></div></div>
+    <div class="metric"><div class="metric-label">Servers</div><strong id="hosts-val">—</strong><small id="installed"> / 108</small><div class="host-strip" id="host-strip"></div><div class="meta" id="hosts-meta"></div></div>
+    <div class="metric queue"><div class="metric-label">Queue</div><strong id="queue-val">—</strong><small> jobs</small></div>
+  </section>
+  <section class="glass pilot-hud" id="pilot-panel" hidden aria-label="Rover controls">
+    <div class="panel-title"><span class="dot amber"></span>Rover control</div>
+    <label class="dispatch-field">Destination<select id="mission-target" aria-label="Destination"></select></label>
+    <label class="dispatch-field">Command<select id="mission-action" aria-label="Command"></select></label>
+    <button id="dispatch">Dispatch rover</button><p id="mission-status" role="status"></p>
+    <strong id="pilot-location"></strong><p id="pilot-inventory"></p>
+    <details id="manual-controls"><summary>Manual driving · arrow keys / WASD</summary><div class="directions" aria-label="Direction"><button data-cmd="left" aria-label="Left">←</button><button data-cmd="up" aria-label="Drive north">↑</button><button data-cmd="down" aria-label="Drive south">↓</button><button data-cmd="right" aria-label="Right">→</button></div>
+    <div id="pilot-sides"><button data-cmd="left_rack">Rack A</button><button data-cmd="right_rack">Rack B</button></div>
+    <div id="pilot-tools"></div></details><div id="pilot-equipment"></div><p id="pilot-result" role="status"></p>
+  </section>
+  <aside class="glass forecast-hud" id="forecast-hud" hidden aria-label="Forecast monitor">
+    <div class="forecast-heading"><span class="dot"></span><strong>Forecast monitor</strong><small>+15 min</small></div>
+    <div id="forecast-values"></div>
+    <p id="forecast-caption" class="meta"></p>
+    <div id="notification" role="status" aria-live="polite"></div>
+    <button id="review-alert" hidden>Review in chat ↗</button>
+    <button id="retry-monitor" hidden>Retry this interval</button>
+  </aside>
+  <section class="glass agent-hud">
+    <div class="panel-title"><span class="dot amber"></span> Agent decision</div>
+    <button id="open-details" title="View decision and alternatives"><span id="mission-hud">Loading…</span><span aria-hidden="true">↗</span></button>
+    <div class="meta" id="agent-meta"></div>
+  </section>
+  <section class="glass approval" id="approval-panel" hidden role="alertdialog" aria-labelledby="approval-title" aria-describedby="approval-reason">
+    <div class="panel-title"><span class="dot amber"></span><span id="approval-title">Human approval required</span></div>
+    <h2 id="approval-action"></h2>
+    <p id="approval-reason"></p>
+    <p id="approval-events" class="small"></p>
+    <p id="approval-call" role="status"></p>
+    <div id="approval-options"></div>
+    <p id="approval-error" class="small" role="alert"></p>
+  </section>
+  <footer class="glass transport"><div class="transport-buttons"><button id="run">Play</button><button id="step">+ 5 min</button></div><div class="timeline"><div id="progress"></div></div><span id="status" role="status"></span></footer>
+</main>
+<dialog id="chat-panel" aria-labelledby="chat-title">
+  <div class="drawer-head"><h1 id="chat-title">Chat with Mistral</h1><button id="close-chat">Close</button></div>
+  <div id="chat-thread" role="log" aria-label="Conversation" aria-live="polite">
+    <p id="chat-empty">Forecast alerts appear here. Ask about a reading or request an action.</p>
+    <div id="chat-messages"></div>
+  </div>
+  <form id="agent-form">
+    <label for="agent-message">Message Mistral</label>
+    <textarea id="agent-message" rows="2" maxlength="500" required placeholder="Check the supply-air temperature in CDZ2."></textarea>
+    <button id="agent-send" type="submit">Send</button>
+    <p id="agent-help" class="small"></p>
+    <p id="agent-status" class="small" role="status"></p>
+  </form>
+</dialog>
+<dialog id="drawer"><div class="drawer-head"><h1 id="drawer-title">Operations</h1><button id="close-drawer" aria-label="Close">Close</button></div>
+<section id="settings"><h2>Shift settings</h2><div class="toolbar"><label>Agent<select id="mode"><option value="local">Local planner benchmark</option></select></label><label>Start time<select id="start"><option value="">Random time window</option><option value="event" selected>July 28 incident</option></select></label><label>Environment<select id="stress"><option value="yes">Historical data + random transfers</option><option value="">Historical data only</option></select></label><label>Drive failure<select id="disk"><option value="random">Random</option><option value="on">Inject Backblaze failure</option><option value="off">Off</option></select></label><label>Seed<input id="seed" placeholder="Random" type="number"></label><details class="feeds"><summary>Chronos data</summary><div><label><input type="checkbox" name="feed" checked value="electricity_15min">Power meter · Portugal</label><label><input type="checkbox" name="feed" checked value="ercot">Grid load · Texas</label><label><input type="checkbox" name="feed" checked value="monash_temperature_rain">Weather · Australia</label></div></details><button id="new">New simulation</button></div></section>
+<section id="details"><div class="card"><h2>Hall status</h2><p id="subtitle"></p><div id="stats"></div><div id="zones"></div>
+<p class="small"><a href="/demos/">Server installation demo</a> · <a href="/demos/incidents.html">Historical incidents</a></p>
+<p class="small">The hall has 108 simulated compute servers. The planner can wake or suspend 18 servers at the next step. Each admitted job uses a share of the fleet for five minutes. The power model assumes 8 W per sleeping server, 130 W per powered-on server and an additional 210 W per busy server. It applies a multiplier of 1.25 and adds 3 kW of fixed demand. The simulated peak threshold is 42 kW.</p><div id="signals"></div></div>
+<div class="card"><h2>Action and alternatives</h2><p id="trigger"></p><span id="action-kind" class="action-kind"></span><h3 id="choice"></h3><p id="reason"></p><p id="trace-id" class="small" hidden></p>
+<details><summary>Options available at decision time</summary><table><thead><tr><th>Tool</th><th>Peak temperature</th><th>Peak power</th><th>Queue in 15 min</th><th>Simulated cost</th></tr></thead><tbody id="options"></tbody></table></details></div>
+<div id="storage" class="card" hidden>
+  <h2 id="rack-title">Storage rack</h2>
+  <div class="storage-layout">
+    <figure id="rack-scene" class="rack-scene" aria-hidden="true">
+      <div class="rack"><span></span><span></span><span></span><span></span><span></span><span></span><i class="disk"></i></div>
+      <div class="robot-arm"><i></i><b></b></div>
+    </figure>
+    <div><p id="disk-service"></p><p id="disk-redundancy"></p><p id="disk-motion"></p></div>
+  </div>
+  <p id="disk-ticket" class="small"></p>
+  <details><summary>Incident source and timing</summary><p class="small">A historical Backblaze failure is assigned to a simulated rack. Drive replacement takes 15 simulated minutes and rebuilding takes another 20. The storage service has three simulated replicas.</p><p><a href="https://www.backblaze.com/cloud-storage/resources/hard-drive-test-data">Backblaze drive data</a> · <a href="https://alibaba-cloud.medium.com/alibaba-cloud-enables-five-super-data-centers-to-support-double-11-a76b3b5beed">Alibaba drive replacement robot</a></p></details>
+</div>
+<div id="live-benchmark" class="card" hidden><h2>This shift’s forecast scores</h2><p id="live-errors"></p><p id="live-warning" class="small"></p><p id="usage" class="small"></p><button id="export-run">Download decision replay</button></div>
+<div class="card"><h2>Cumulative impact over the same shift</h2><table><thead><tr><th>Policy</th><th>Jobs admitted</th><th>Queue time (job·min)</th><th>Thermal excess (°C·min)</th><th>Energy (kWh)</th></tr></thead><tbody id="impact"></tbody></table></div>
+<div class="card"><h2>Chronos · one-step forecasts</h2><p id="feed-test" class="small"></p><details><summary>Data sources and simulation assumptions</summary><p class="small">The archives come from different sites and years. The simulator aligns them by calendar day and local time. Each signal is scaled between its calibration median and 90th percentile. The meter, grid and weather signals can reserve up to 18%, 15% and 12% of simulated throughput, respectively. Daily weather is available one day later and ERCOT load one hour later. Hall temperatures come from CINECA.</p><p><a href="https://huggingface.co/datasets/autogluon/chronos_datasets">Chronos collection</a> · <a href="https://archive.ics.uci.edu/dataset/321/electricityloaddiagrams20112014">Artur Trindade, UCI (CC BY 4.0)</a> · <a href="https://www.ercot.com/gridinfo/load/load_hist">ERCOT</a> · <a href="https://zenodo.org/records/5129091">Monash</a></p></details></div><div class="card"><h2>Shift log</h2><ol id="log"></ol></div><div class="card"><h2>Archived Timestral-5M backtest</h2><p id="backtest" class="small"></p><details><summary>Data and assumptions</summary><p class="small">The replay uses readings from six Marconi100 cooling units and Slurm job submissions from July 25–30, 2021. Each shift covers four consecutive hours. The seed sets the start time and simulated admission capacity. In stress mode, each step has an 8% chance of receiving an extra batch of jobs drawn from the top tenth of arrivals on July 25–26. Both policies receive the same simulated transfers. Each zone represents one cooling unit. A ten-minute inspection reveals its recorded supply-air temperature. Deferred jobs stay in the queue. The thermal response to admissions is modeled. The baseline uses normal admission rates and distributes jobs across all zones. The exercise threshold for return air is 30 °C.</p><p><a href="https://zenodo.org/records/7589320">CINECA measurements</a> · <a href="https://doi.org/10.1016/j.future.2025.108311">Incident report</a> · <a href="https://www.anybotics.com/news/anymal-increases-data-center-security-at-digital-realty/">Robot capabilities</a></p></details></div></section></dialog></body></html>

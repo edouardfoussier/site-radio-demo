@@ -1,0 +1,7 @@
+langchain>=1,<2
+langchain-mistralai>=1.2,<2
+langfuse>=4,<5
+python-dotenv>=1,<2
+grid2op>=1.12.6,<1.13
+requests>=2.32,<3
+chdb>=4,<5

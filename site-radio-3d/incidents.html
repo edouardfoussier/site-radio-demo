@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Site Radio · Incidents historiques</title>
+<link rel="stylesheet" href="style.css">
+<style>
+body{background:#edf2f0}article{max-width:900px;margin:26px auto;padding:0 20px 36px}header a{margin-left:auto;color:#c5ebde}.card{background:#fff;border:1px solid #c6d3ce;border-radius:12px;padding:clamp(16px,3vw,30px);margin-top:16px}article p{line-height:1.55}.chart{display:block;width:100%;height:auto}.chart text{fill:#4a625f;font:13px system-ui}.legend,.actions{display:flex;flex-wrap:wrap;gap:12px;align-items:center}.legend,.note{font-size:13px;color:#496461}.legend{margin-top:10px}.forecast{color:#915900}.observed{color:#00765c}.actions{margin:18px 0}.actions button{min-height:40px}.actions .play{background:#123c34}a{color:#00634c}h2{font-size:21px}.score{font-variant-numeric:tabular-nums}#outcome{border-top:1px solid #c6d3ce;margin-top:18px;padding-top:12px}button:disabled{opacity:.6;cursor:default}
+</style><script defer src="incident-data.js"></script><script defer src="incidents.js"></script></head>
+<body><header><div class="brand">Site Radio</div><a href="index.html">Vue du hall</a></header>
+<article><div class="actions"><button id="draw" class="play">Tirer un épisode au hasard</button></div>
+<div class="card"><span id="site" class="section-label"></span><h1 id="title"></h1><p id="clock"></p>
+<svg id="chart" class="chart" viewBox="0 0 760 220" role="img"></svg>
+<div class="legend"><span>━ Historique</span><span class="forecast">┄ Prévision médiane · bande 10–90 %</span><span class="observed" id="observed" hidden>━ Mesures révélées</span></div>
+<p id="alert"></p><p id="assignment"></p><div class="actions"><button id="approve"></button><button id="reveal">Révéler les mesures suivantes</button></div>
+<div id="outcome" hidden><h2>Ce qui s’est passé</h2><p id="record"></p><p id="score" class="score"></p><p id="sources"></p></div>
+</div><p class="note">Extraits historiques tirés sans répétition avant la fin du cycle. Prévisions Timestral-5M calculées hors ligne sur les seules mesures disponibles à l’heure affichée. Les seuils et les missions robotiques sont propres à cet exercice.</p></article></body></html>
