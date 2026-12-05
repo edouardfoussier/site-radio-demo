@@ -149,11 +149,17 @@ def post_json(site, path, data):
     return status, json.loads(body)
 
 
-def hook(site, path, form, signature="good"):
+def hook(site, path, form, signature="good", follow=True):
+    """Post a Twilio webhook. Like Twilio, follow the redirect from the hold message to the real reply."""
     headers = {"Content-Type": "application/x-www-form-urlencoded"}
     if signature is not None:
         headers["X-Twilio-Signature"] = signature
-    return post(site + path, urllib.parse.urlencode(form).encode(), headers)
+    status, body = post(site + path, urllib.parse.urlencode(form).encode(), headers)
+    while follow and status == 200 and "<Redirect" in body:
+        target = urllib.parse.urlsplit(ET.fromstring(body).find("Redirect").text)
+        keep = {k: v for k, v in form.items() if k in ("AccountSid", "CallSid")}
+        status, body = post(f"{site}{target.path}?{target.query}", urllib.parse.urlencode(keep).encode(), headers)
+    return status, body
 
 
 def start(site):
@@ -263,8 +269,10 @@ def test_operator_can_question_the_agent_before_deciding(site, calls, monkeypatc
 
     status, reply = hook(site, answer, dict(SpeechResult="Why not wait ten minutes?"))
     root = ET.fromstring(reply)
-    assert status == 200 and root.find("Gather/Say").text.startswith("Because the hall is half idle")
-    assert len(root.findall("Gather/Say")) == 1 and server.PENDING  # a question is not a refusal
+    # The agent speaks first and listens afterwards, so its own voice is never taken for an answer.
+    assert status == 200 and root.find("Say").text.startswith("Because the hall is half idle")
+    assert [n.tag for n in root][:2] == ["Say", "Gather"] and not list(root.find("Gather"))
+    assert server.PENDING  # a question is not a refusal
     talk = post_json(site, "/state", dict(id=sid))[1]["approval"]["dialogue"]
     assert talk == [dict(operator="Why not wait ten minutes?", agent="Because the hall is half idle. How do you want to proceed?")]
 
@@ -340,7 +348,7 @@ def test_twilio_can_listen_while_voxtral_speaks(site, calls, monkeypatch):
     wait_for(lambda: calls)
     token = next(iter(server.PENDING))
     root = ET.fromstring(hook(site, f"/phone/prompt?approval={token}", {})[1])
-    assert root.find("Gather/Play") is not None and root.find("Record") is None
+    assert root.find("Play") is not None and root.find("Gather") is not None and root.find("Record") is None
     root = ET.fromstring(hook(site, f"/phone/answer?approval={token}", dict(SpeechResult="Yes, go ahead."))[1])
     assert root.find("Play") is not None and not server.PENDING
 
@@ -448,3 +456,21 @@ def test_case14_public_health_and_authenticated_briefing(site, monkeypatch, tmp_
     status, reply = hook(site, path, form, signature=signature)
     assert status == 200 and "line 12" in ET.fromstring(reply).findtext("Say")
     assert "line 12" in hook(site, path, form, signature=None)[1]
+
+
+def test_operator_turn_is_acknowledged_at_once_and_answered_after_a_redirect(site, calls):
+    start(site)
+    wait_for(lambda: calls)
+    token = next(iter(server.PENDING))
+    status, held = hook(site, f"/phone/answer?approval={token}", dict(Digits="1"), follow=False)
+    root = ET.fromstring(held)
+    assert status == 200 and root.find("Say").text == server.HOLD and "/phone/result?turn=" in root.find("Redirect").text
+    assert root.find("Gather") is None
+
+
+def test_doubtful_transcription_decides_nothing(site, calls):
+    start(site)
+    wait_for(lambda: calls)
+    token = next(iter(server.PENDING))
+    status, reply = hook(site, f"/phone/answer?approval={token}", dict(SpeechResult="Yes.", Confidence="0.2"))
+    assert status == 200 and "did not catch that" in reply and server.PENDING

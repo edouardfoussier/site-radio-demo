@@ -62,12 +62,13 @@ def test_prompt_twiml_is_well_formed_and_escaped():
     gather = root.find("Gather")
     assert gather.get("action") == url and gather.get("input") == "dtmf speech" and gather.get("numDigits") == "1"
     assert gather.get("method") == "POST" and "three" in gather.get("hints")
-    said = [say.text for say in gather.findall("Say")]
+    assert len(gather) == 0  # nothing is spoken while listening, so line echo is never an answer
+    said = [say.text for say in root.findall("Say")]
     assert said[0] == "Queue > capacity & rising <fast>."
     assert said[1] == "Option 1: Suspend 18 servers. Peak 29.1 °C & 12 jobs queued."
     assert said[3] == "Option 3: Keep current policy."
-    assert "Press 9" in said[-1]
-    assert [child.tag for child in root] == ["Gather", "Say", "Hangup"]
+    assert "Press 9" in said[-2] and "did not get an answer" in said[-1]
+    assert [child.tag for child in root][-3:] == ["Gather", "Say", "Hangup"]
 
 
 def test_message_twiml_is_well_formed():
@@ -182,3 +183,15 @@ def test_recording_is_fetched_only_from_twilio(env, monkeypatch):
     monkeypatch.setattr(phone.urllib.request, "urlopen", fake)
     assert phone.fetch_recording("https://api.twilio.com/2010-04-01/Accounts/AC123/Recordings/RE1") == b"RIFF"
     assert seen["url"].endswith("/Recordings/RE1.wav") and seen["auth"].startswith("Basic ")
+
+
+def test_hold_twiml_acknowledges_then_redirects():
+    root = ET.fromstring(phone.hold_twiml("One moment.", "https://radio.example.test/phone/result?turn=a&n=1"))
+    assert [child.tag for child in root] == ["Say", "Redirect"]
+    assert root.find("Redirect").text.endswith("turn=a&n=1") and root.find("Redirect").get("method") == "POST"
+    assert [child.tag for child in ET.fromstring(phone.hold_twiml("", "https://x.test/r"))] == ["Pause", "Redirect"]
+
+
+def test_confidence_defaults_to_certain():
+    assert phone.confidence({"Confidence": "0.42"}) == 0.42
+    assert phone.confidence({}) == 1.0 and phone.confidence({"Confidence": "n/a"}) == 1.0

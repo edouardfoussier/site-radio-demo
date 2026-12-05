@@ -109,7 +109,7 @@
 
       <p id="case14-phone-status" role="status" hidden></p>
       <div class="decision-zone" id="operator-zone" hidden>
-        <button type="button" id="call-operator">M’appeler</button>
+        <button type="button" id="call-operator">Call me</button>
         <p id="action-hint">Choose an action for the next two simulated hours.</p>
         <div class="decision-actions">
           <button type="button" id="choice-postpone">Postpone</button>
@@ -139,7 +139,13 @@
         <input id="live-hour" type="range" min="0" max="23" step="1" value="18" aria-valuetext="18:00">
         <div class="timeline-ticks" aria-hidden="true"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>23:00</span></div>
       </div>
-      <button class="primary" type="submit" id="start-live">Run simulation</button>
+      <div class="scenario-actions">
+        <button class="primary" type="submit" id="start-live">Run simulation</button>
+        <button type="button" id="start-phone" title="Run the simulation and phone the operator when the recommendation is ready" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6.6 10.8a15.1 15.1 0 0 0 6.6 6.6l2.2-2.2a1 1 0 0 1 1-.25 11.4 11.4 0 0 0 3.6.57 1 1 0 0 1 1 1V20a1 1 0 0 1-1 1A17 17 0 0 1 3 4a1 1 0 0 1 1-1h3.5a1 1 0 0 1 1 1c0 1.25.2 2.45.57 3.57a1 1 0 0 1-.25 1z"/></svg>
+          <span>Run with phone call</span>
+        </button>
+      </div>
     </form>
   </main>
 </body>

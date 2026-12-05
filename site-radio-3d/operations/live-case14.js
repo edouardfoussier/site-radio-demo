@@ -638,6 +638,7 @@ function render() {
   el("live-line").disabled = !topologyReady || locked || starting || inCall;
   el("live-hour").disabled = locked || starting || inCall;
   el("start-live").disabled = !topologyReady || starting || locked || inCall;
+  el("start-phone").disabled = el("start-live").disabled;
   const retryLabel = errors.size === 1
     ? "Retry " + (errors.has("timestral") ? "Timestral" : "persistence")
     : "Retry comparison";
@@ -686,7 +687,7 @@ function resetSelection() {
   actionFailed = false;
 }
 
-async function startComparison() {
+async function startComparison(withCall = false) {
   if (!topologyReady || busy || archiveBusy || loading.size || activePhoneStates.has(currentRun()?.phone?.status)) return;
   const retry = errors.size > 0;
   const targets = retry ? [...errors.keys()] : modes;
@@ -702,7 +703,7 @@ async function startComparison() {
   await Promise.all(targets.map(async (name) => {
     try {
       const matches = (run) => run?.line_id === lineId && run.hour === selectedHour && run.mode === name && Boolean(run.id);
-      const run = await request("start", {line_id: lineId, hour: selectedHour, mode: name}, (event) => {
+      const run = await request("start", {line_id: lineId, hour: selectedHour, mode: name, ...(withCall && name === "timestral" ? {call: true} : {})}, (event) => {
         if (version !== selection) return;
         if (event.type === "assessment" && matches(event.data) && usableAssessment(event.data)) {
           results.set(name, event.data);
@@ -811,6 +812,11 @@ el("start-form").addEventListener("submit", (event) => {
   startComparison();
 });
 el("retry-archive").addEventListener("click", retryArchives);
+// The server dials when the Mistral recommendation arrives; the run then carries the call's status.
+el("start-phone").addEventListener("click", () => startComparison(true));
+fetch("/config", {cache: "no-store"}).then((reply) => reply.json()).then((config) => {
+  el("start-phone").hidden = !config.phone;
+}).catch(() => {});
 el("call-operator").addEventListener("click", () => {
   if (currentRun()) act("call", {id: currentRun().id});
 });

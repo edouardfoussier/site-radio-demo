@@ -142,7 +142,13 @@ def test_case14_calls_on_request_and_keeps_decision_on_dashboard(app, monkeypatc
             headers = {"X-Twilio-Signature": signature} if signature is not None else {}
             req = Request(base + path, urlencode(payload).encode(), headers)
             with urlopen(req, timeout=5) as response:
-                return response.read().decode()
+                body = response.read().decode()
+            if "<Redirect" in body:
+                # Twilio follows the hold message to the reply prepared in the background.
+                target = urlsplit(body.split('<Redirect method="POST">')[1].split("<")[0].replace("&amp;", "&"))
+                keep = {k: v for k, v in payload.items() if k in ("AccountSid", "CallSid")}
+                return callback(f"{target.path}?{target.query}", keep, signature)
+            return body
 
         try:
             baseline = post("start", {"line_id": 19, "mode": "persistence"})
@@ -199,6 +205,15 @@ def test_case14_calls_on_request_and_keeps_decision_on_dashboard(app, monkeypatc
             assert "already closed" in callback("/phone/answer?" + query, {"Digits": "1"})
             simulate.assert_called_once_with(4, "postpone", 21)
             assert store.write.call_args.kwargs["payload"]["channel"] == "dashboard"
+
+            # A phone run dials as soon as the recommendation exists; the page's own request then joins that call.
+            second = post("start", {"line_id": 4, "hour": 21, "mode": "timestral"})
+            monkeypatch.setattr(server, "tunnel_connected", lambda _: True)
+            placed.clear()
+            server.call_on_recommendation(module.RUNS[second["id"]])
+            assert placed.wait(2) and len(urls) == 2
+            joined = post("call-request", {"request_id": str(uuid4()), "line_id": 4, "run_id": second["id"]})
+            assert joined["status"] == "already_requested" and joined["interactive"] and len(urls) == 2
         finally:
             for run in module.RUNS.values():
                 if run.phone:
