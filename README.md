@@ -9,7 +9,10 @@ Site Radio helps a grid operator decide whether a power line can come out of ser
 - [Three-minute pitch](docs/demo-case14/pitch-3-min.md)
 - [Recorded grid animation](docs/demo-case14/reseau-case14-3d.mp4)
 - [Grid2Op backtest](docs/demo-case14/captures/02-backtest-grid2op.png) and [ERCOT demand backtest](docs/demo-case14/captures/01-backtest-ercot.png)
-- [Architecture and data flow](docs/demo-case14/schema-flux-case14.png)
+
+## Architecture and data flow
+
+[![Case 14 workflow. Timestral and a persistence baseline forecast the same maintenance window. Grid2Op estimates peak loading, Mistral recommends an action, and the operator decides. ClickHouse stores the run for replay and Langfuse traces each step.](docs/demo-case14/case14-workflow-en.svg)](docs/demo-case14/case14-workflow-en.svg)
 
 ## Run the operator console
 
