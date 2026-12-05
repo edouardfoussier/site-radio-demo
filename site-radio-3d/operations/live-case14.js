@@ -17,13 +17,15 @@ let streamDraft = null;
 let pendingQuestion = "";
 let archiveBusy = false;
 let archiveMessage = "";
-let contactMode = "desk";
-let callHandoff = null;
+let callRequestId = null;
 let phonePoll;
+let topologyReady = false;
 const activePhoneStates = new Set(["queued", "initiated", "ringing", "in-progress"]);
 const compactHud = matchMedia("(max-width: 720px)");
 
 function line() { return Number(el("live-line").value); }
+function hour() { return Number(el("live-hour").value); }
+function clock(hour) { return `${String(hour).padStart(2, "0")}:00`; }
 function currentRun() { return results.get("timestral"); }
 
 function responseError(reply, status) {
@@ -113,6 +115,7 @@ function drawMap(topology) {
 
   // Separate parallel circuits visually while retaining both real endpoints.
   const circuits = new Map();
+  const flow = svg("g", {"aria-hidden": "true", "pointer-events": "none"});
   for (const edge of lines) {
     const pair = [edge.from_substation, edge.to_substation].sort((a, b) => a - b).join(":");
     if (!circuits.has(pair)) circuits.set(pair, []);
@@ -126,17 +129,20 @@ function drawMap(topology) {
       const offset = (index - (group.length - 1) / 2) * 23;
       const cx = (first.x + last.x) / 2 - offset * (last.y - first.y) / distance;
       const cy = (first.y + last.y) / 2 + offset * (last.x - first.x) / distance;
+      const d = `M ${first.x} ${first.y} Q ${cx} ${cy} ${last.x} ${last.y}`;
       const path = svg("path", {
         class: "grid-edge",
         "data-line-id": edge.id,
-        d: `M ${first.x} ${first.y} Q ${cx} ${cy} ${last.x} ${last.y}`,
+        d,
       });
       const hint = svg("title", {});
       hint.textContent = `Line ${edge.id} · substations ${edge.from_substation} & ${edge.to_substation}`;
       path.append(hint);
       map.append(path);
+      flow.append(svg("path", {class: "grid-flow", "data-flow-line": edge.id, d, pathLength: 100}));
     });
   }
+  map.append(flow);
   for (const [id, point] of positions) {
     const node = svg("circle", { class: "grid-station", cx: point.x, cy: point.y, r: 10 });
     const label = svg("text", { class: "grid-label", x: point.x, y: point.y });
@@ -150,8 +156,7 @@ function setSchematicVisible(visible) {
   if (visible && compactHud.matches && !el("deck").classList.contains("fallback-2d")) setChatVisible(false);
   el("schematic-hud").hidden = !visible;
   el("toggle-schematic").setAttribute("aria-pressed", String(visible));
-  networkScene?.refresh();
-  if (visible) showMap(currentRun(), forecastStage(currentRun()));
+  if (visible) showMap(currentRun(), forecastStage(currentRun()), true);
 }
 
 function setChatVisible(visible) {
@@ -159,71 +164,6 @@ function setChatVisible(visible) {
   el("chat-hud").hidden = !visible;
   el("toggle-chat").setAttribute("aria-pressed", String(visible));
   if (visible) el("chat-feed").scrollTop = el("chat-feed").scrollHeight;
-  networkScene?.refresh();
-}
-
-function showContactMode() {
-  const phone = contactMode === "go";
-  document.body.dataset.contactMode = contactMode;
-  el("contact-desk").setAttribute("aria-pressed", String(!phone));
-  el("contact-go").setAttribute("aria-pressed", String(phone));
-  el("agent-title").textContent = phone ? "Operator call" : "Operator chat";
-  el("toggle-chat").textContent = phone ? "Call" : "Chat";
-  el("close-chat").setAttribute("aria-label", phone ? "Minimize call panel" : "Minimize chat");
-  // A phone run calls on its own: the panel only appears if that call could not be requested.
-  el("call-panel").hidden = !phone || ("phoneRun" in document.body.dataset && callHandoff?.state !== "failed");
-  el("call-status").textContent = callHandoff?.message || `Ready to request a call about line ${line()}.`;
-  el("retry-call").hidden = !phone || (callHandoff !== null && callHandoff.state !== "failed");
-  el("retry-call").textContent = callHandoff ? "Retry call request" : "Request call";
-}
-
-function activeCallRunId() {
-  const run = currentRun();
-  return !loading.has("timestral") && run?.status === "pending" && run.session_active !== false ? run.id : null;
-}
-
-async function requestOperatorCall() {
-  if (contactMode !== "go" || callHandoff?.state === "sending") return;
-  if (!callHandoff) {
-    callHandoff = {payload: {request_id: crypto.randomUUID(), line_id: line(), run_id: activeCallRunId()}};
-  }
-  // Keep the original UUID and context if delivery was interrupted.
-  const handoff = callHandoff;
-  handoff.state = "sending";
-  handoff.message = `Requesting a call about line ${handoff.payload.line_id}…`;
-  showContactMode();
-  try {
-    const reply = await request("call-request", handoff.payload);
-    if (!["requested", "already_requested"].includes(reply.status)) throw new Error("The call request was not confirmed.");
-    handoff.state = "requested";
-    handoff.message = reply.interactive
-      ? "Ask the agent a question, or choose 1 to proceed or 2 to postpone."
-      : `Briefing call requested for line ${handoff.payload.line_id}. Decisions are available on desk.`;
-    const run = currentRun();
-    if (reply.interactive && run?.id === handoff.payload.run_id && run.status === "pending") {
-      results.set("timestral", {...run, phone: reply.phone ?? {status: "queued"}});
-      render();
-    }
-  } catch (error) {
-    handoff.state = "failed";
-    handoff.message = error.message;
-  }
-  if (callHandoff === handoff) showContactMode();
-}
-
-function chooseContactMode(mode) {
-  const changed = mode !== contactMode;
-  contactMode = mode;
-  delete document.body.dataset.phoneRun;
-  setChatVisible(true);
-  if (changed && mode === "go") {
-    const samePendingCall = callHandoff?.state === "requested" && callHandoff.payload.run_id && callHandoff.payload.run_id === activeCallRunId();
-    if (!samePendingCall) {
-      if (callHandoff?.state === "requested" || (callHandoff?.state === "failed" && callHandoff.payload.run_id !== activeCallRunId())) callHandoff = null;
-      requestOperatorCall();
-    }
-  }
-  showContactMode();
 }
 
 function sceneUnavailable() {
@@ -233,50 +173,49 @@ function sceneUnavailable() {
   el("deck").classList.add("fallback-2d");
   el("grid-scene3d").hidden = true;
   el("map-camera-tools").hidden = true;
+  el("crew-status").hidden = true;
   setSchematicVisible(true);
   el("toggle-schematic").disabled = true;
   el("map-view-note").textContent = "Showing 2D schematic. WebGL 3D view is unavailable.";
   el("map-view-note").hidden = false;
 }
 
-function gridFrame() {
-  const {width, height} = el("grid-scene3d").getBoundingClientRect();
-  const top = document.querySelector(".topbar").getBoundingClientRect().bottom + 10;
-  const telemetry = el("telemetry-hud").getBoundingClientRect();
-  const schematic = el("schematic-hud").getBoundingClientRect();
-  const chat = el("chat-hud").getBoundingClientRect();
-  if (compactHud.matches) {
-    const bottom = (chat.height && chat.top) || (schematic.height && schematic.top) || height;
-    return {left: 12, right: width - 12, top: telemetry.bottom + 5, bottom: Math.max(telemetry.bottom + 5, bottom - 5)};
-  }
-  return {left: Math.max(telemetry.right, schematic.right) + 10, top,
-    right: (chat.width ? chat.left : width) - 10, bottom: height - 14};
-}
-
-const hudResize = new ResizeObserver(() => networkScene?.refresh());
-for (const panel of [document.querySelector(".topbar"), el("telemetry-hud"), el("schematic-hud"), el("chat-hud")]) {
-  hudResize.observe(panel);
-}
-
 function openMap(topology) {
+  const selectedLine = line();
+  const choices = [...topology.lines].sort((a, b) => a.id - b.id);
+  el("live-line").replaceChildren(...choices.map((edge) =>
+    new Option(`Line ${edge.id} · ${edge.from_substation}–${edge.to_substation}`, edge.id)));
+  el("live-line").value = String(choices.some((edge) => edge.id === initialLine) ? initialLine : selectedLine);
+  topologyReady = true;
   drawMap(topology);
   const container = el("grid-scene3d");
   container.hidden = false;
   try {
     networkScene = window.Case14Scene?.create(container, topology, {
-      frame: gridFrame,
       onUnavailable: () => { if (networkScene) sceneUnavailable(); },
+      onCrew: (state, lineId) => {
+        const status = el("crew-status");
+        status.hidden = false;
+        status.dataset.state = state;
+        status.textContent = {
+          driving: `Truck en route to line ${lineId}`,
+          waiting: `Truck waiting at line ${lineId}`,
+          returning: "Truck returning to depot",
+          depot: "Truck back at depot",
+        }[state];
+      },
     });
   } catch {
     networkScene = null;
   }
   if (!networkScene) {
     sceneUnavailable();
+    render();
     return;
   }
   el("map-camera-tools").hidden = false;
   networkScene.setActive(!document.hidden);
-  showMap(currentRun(), forecastStage(currentRun()));
+  render();
 }
 
 function usableAssessment(run) {
@@ -366,7 +305,7 @@ function showLineTags(map, highlight, state) {
   }
 }
 
-function showMap(run, state) {
+function showMap(run, state, schematicOnly = false) {
   const map = el("grid-map");
   const a = run?.assessment;
   const affected = exposedLine(a);
@@ -379,34 +318,60 @@ function showMap(run, state) {
   const requestLabel = disconnected ? "Disconnected" : "Maintenance";
   const peakPct = completed ? run.outcome.peak_pct
     : alert && hasLine && !(a.peak_pct > a.loading_limit_pct) ? a.stressed_peak_pct : a?.peak_pct ?? null;
+  const connected = completed ? run.outcome.connected_lines : a?.connected_lines;
+  const inService = Array.isArray(connected) ? new Set(connected) : null;
+  const risks = new Map((completed ? run.outcome.overloaded_lines ?? [] : a?.overloaded_lines ?? []).map(id => [id, "danger"]));
+  if (!completed) {
+    for (const id of a?.stressed_overloaded_lines ?? []) if (!risks.has(id)) risks.set(id, "caution");
+  }
+  if (alert && hasLine && !risks.has(highlight)) risks.set(highlight, state);
 
-  el("key-request").textContent = requestLabel + " · line " + line();
-  el("critical-key").hidden = !hasLine;
-  if (hasLine) el("key-critical").textContent = label + " · line " + highlight;
+  if (!schematicOnly) {
+    el("key-request").textContent = requestLabel + " · line " + line();
+    el("critical-key").hidden = !hasLine;
+    if (hasLine) el("key-critical").textContent = label + " · line " + highlight;
 
-  const description = `Case14 grid. ${requestLabel} on line ${line()}.` +
-    (hasLine ? ` ${label} on line ${highlight}.` : "");
-  el("grid-description").textContent = description;
-  el("grid-scene3d").setAttribute("aria-label", "3D grid view. " + description);
+    const description = `Case14 grid. ${requestLabel} on line ${line()}.` +
+      (hasLine ? ` ${label} on line ${highlight}.` : "");
+    el("grid-description").textContent = description;
+    el("grid-scene3d").setAttribute("aria-label", "3D grid view. " + description);
 
-  networkScene?.update({
-    requestLine: line(),
-    highlightLine: hasLine ? highlight : null,
-    risk: alert && hasLine ? state : null,
-    stage: state,
-    runId: run?.id ?? null,
-    choice: run?.choice ?? null,
-    peakPct,
-  });
+    networkScene?.update({
+      requestLine: line(),
+      hour: hour(),
+      highlightLine: hasLine ? highlight : null,
+      risk: alert && hasLine ? state : null,
+      stage: state,
+      runId: run?.id ?? null,
+      choice: run?.choice ?? null,
+      peakPct,
+      risks,
+      inService,
+    });
+  }
 
   if (el("schematic-hud").hidden) return;
+  const lineFlow = window.Case14Scene?.lineFlow;
   for (const path of map.querySelectorAll(".grid-edge")) {
     const id = Number(path.dataset.lineId);
+    const open = id === line() && disconnected || Boolean(inService && !inService.has(id));
+    const risk = risks.get(id);
     path.classList.toggle("requested", id === line());
     path.classList.toggle("limiting", id === highlight);
-    path.classList.toggle("danger", id === affected && state === "danger");
-    path.classList.toggle("caution", id === affected && state === "caution");
-    pulseOnce(path, alert && id === affected ? run.id : "");
+    path.classList.toggle("open", open);
+    path.classList.toggle("danger", risk === "danger");
+    path.classList.toggle("caution", risk === "caution");
+    pulseOnce(path, !open && alert && id === affected ? run.id : "");
+
+    const flow = map.querySelector(`[data-flow-line="${id}"]`);
+    flow.classList.toggle("open", open || !lineFlow);
+    flow.dataset.risk = risk ?? "normal";
+    if (open || !lineFlow) continue;
+    const {count, speed, strength} = lineFlow(hour(), id, risk);
+    const length = path.getTotalLength();
+    flow.style.setProperty("--flow-spacing", 100 / count);
+    flow.style.setProperty("--flow-period", `${Math.max(.09, length / (24 * speed * count))}s`);
+    flow.style.opacity = strength;
   }
   showLineTags(map, highlight, state);
 }
@@ -449,7 +414,7 @@ function showAlert(run, state) {
     detail = failure?.message || "An operator decision requires a valid Timestral forecast.";
   } else {
     title = "Idle";
-    detail = `Run analysis to evaluate opening line ${line()} for 2 hours.`;
+    detail = `Assess a 2-hour outage on line ${line()} at ${clock(hour())}.`;
   }
   if (usableAssessment(run) && errors.get("timestral")) {
     detail += " " + errors.get("timestral").message;
@@ -629,7 +594,6 @@ function showPhoneStatus(run) {
     initiated: "Calling the operator" + recipient,
     ringing: "Operator phone ringing" + recipient,
     "in-progress": "Operator on the phone" + recipient,
-    answered: "Decision received by phone.",
     decided: "Decision received on the dashboard.",
     busy: "The operator’s line was busy. Choose on the dashboard.",
     "no-answer": "The operator did not pick up. Choose on the dashboard.",
@@ -667,9 +631,14 @@ function render() {
   const locked = Boolean(busy) || archiveBusy;
   const state = forecastStage(run);
   const inCall = activePhoneStates.has(run?.phone?.status);
-  el("live-line").disabled = locked || starting || inCall;
-  el("start-live").disabled = starting || locked || inCall;
-  el("start-phone").disabled = starting || locked || inCall;
+  const displayHour = clock(hour());
+  el("grid-time").textContent = displayHour;
+  el("grid-time").dateTime = displayHour;
+  el("live-hour").setAttribute("aria-valuetext", displayHour);
+  el("live-line").disabled = !topologyReady || locked || starting || inCall;
+  el("live-hour").disabled = locked || starting || inCall;
+  el("start-live").disabled = !topologyReady || starting || locked || inCall;
+  el("start-phone").disabled = el("start-live").disabled;
   const retryLabel = errors.size === 1
     ? "Retry " + (errors.has("timestral") ? "Timestral" : "persistence")
     : "Retry comparison";
@@ -683,14 +652,14 @@ function render() {
   showComparison();
   showMap(run, state);
   showChat(run);
-  showContactMode();
   showPhoneStatus(run);
   el("operator-question").disabled = locked || !waiting;
   el("send-question").disabled = locked || !waiting;
   el("operator-zone").hidden = !waiting;
+  el("call-operator").disabled = locked || starting || !waiting || Boolean(run?.phone);
   for (const choice of ["postpone", "proceed"]) {
     const button = el("choice-" + choice);
-    button.disabled = locked || !waiting;
+    button.disabled = locked || inCall || !waiting;
     button.classList.toggle("recommended", run?.recommendation === choice);
   }
   if (waiting) {
@@ -706,7 +675,7 @@ function render() {
 
 function resetSelection() {
   selection++;
-  callHandoff = null;
+  callRequestId = null;
   results.clear();
   errors.clear();
   loading.clear();
@@ -718,30 +687,14 @@ function resetSelection() {
   actionFailed = false;
 }
 
-async function startWithCall() {
-  if (busy || archiveBusy || loading.size || activePhoneStates.has(currentRun()?.phone?.status)) return;
-  // The server dials when the recommendation arrives; the page only joins the call it placed.
-  contactMode = "go";
-  document.body.dataset.phoneRun = "";
-  setChatVisible(true);
-  const started = startComparison(true);
-  // Hold the manual request while the run is assessed, so one consultation gets one call.
-  const waiting = callHandoff = {state: "sending", message: "The operator is called as soon as the recommendation is ready."};
-  showContactMode();
-  await started;
-  if (callHandoff !== waiting) return;
-  callHandoff = null;
-  if (contactMode === "go" && activeCallRunId()) requestOperatorCall();
-  else showContactMode();
-}
-
 async function startComparison(withCall = false) {
-  if (busy || archiveBusy || loading.size || activePhoneStates.has(currentRun()?.phone?.status)) return;
+  if (!topologyReady || busy || archiveBusy || loading.size || activePhoneStates.has(currentRun()?.phone?.status)) return;
   const retry = errors.size > 0;
   const targets = retry ? [...errors.keys()] : modes;
   if (!retry) resetSelection();
   const version = selection;
   const lineId = line();
+  const selectedHour = hour();
   for (const name of targets) {
     loading.add(name);
     errors.delete(name);
@@ -749,8 +702,8 @@ async function startComparison(withCall = false) {
   render();
   await Promise.all(targets.map(async (name) => {
     try {
-      const matches = (run) => run?.line_id === lineId && run.mode === name && Boolean(run.id);
-      const run = await request("start", {line_id: lineId, mode: name, ...(withCall && name === "timestral" ? {call: true} : {})}, (event) => {
+      const matches = (run) => run?.line_id === lineId && run.hour === selectedHour && run.mode === name && Boolean(run.id);
+      const run = await request("start", {line_id: lineId, hour: selectedHour, mode: name, ...(withCall && name === "timestral" ? {call: true} : {})}, (event) => {
         if (version !== selection) return;
         if (event.type === "assessment" && matches(event.data) && usableAssessment(event.data)) {
           results.set(name, event.data);
@@ -772,7 +725,7 @@ async function startComparison(withCall = false) {
     } catch (error) {
       if (version === selection) {
         const partial = error.partial;
-        if (partial?.id && partial.line_id === lineId && partial.mode === name) {
+        if (partial?.id && partial.line_id === lineId && partial.hour === selectedHour && partial.mode === name) {
           results.set(name, partial);
           if (error.stage === "archive" && partial.archive_status === "unavailable" && usableAssessment(partial) && partial.recommendation) return;
         }
@@ -789,10 +742,14 @@ async function startComparison(withCall = false) {
 }
 
 async function act(type, data) {
-  if (busy || archiveBusy || !canDecide(currentRun())) return;
+  const current = currentRun();
+  if (busy || archiveBusy || !canDecide(current)) return;
+  if (type === "call" && (loading.size || current.phone)) return;
+  if (type === "decision" && activePhoneStates.has(current.phone?.status)) return;
   busy = type;
   actionFailed = false;
-  statusMessage = type === "chat" ? "Mistral is streaming a reply…" : "Simulating choice in Grid2Op…";
+  statusMessage = {chat: "Mistral is streaming a reply…", call: "Requesting a phone briefing…",
+    decision: "Simulating choice in Grid2Op…"}[type];
   if (type === "chat") {
     // Optimistically show the operator message immediately while the reply streams.
     pendingQuestion = data.message;
@@ -809,8 +766,17 @@ async function act(type, data) {
           renderStreamDraft();
         }
       : null;
-    const run = await request(type, data, onEvent);
-    results.set("timestral", run);
+    if (type === "call") {
+      // Reuse the request ID after an interrupted response so a retry cannot dial twice.
+      callRequestId ??= crypto.randomUUID();
+      const reply = await request("call-request", {
+        request_id: callRequestId, line_id: current.line_id, run_id: current.id,
+      });
+      results.set("timestral", {...current, phone: reply.phone});
+    } else {
+      const run = await request(type, data, onEvent);
+      results.set("timestral", run);
+    }
     statusMessage = "";
   } catch (error) {
     const partial = error.partial;
@@ -831,26 +797,29 @@ async function act(type, data) {
   }
 }
 
-el("live-line").addEventListener("change", () => {
-  history.replaceState(null, "", "#line-" + line());
-  callHandoff = null;
-  showContactMode();
+function changeSelection() {
   resetSelection();
   render();
-});
+}
+function saveSelection() {
+  history.replaceState(null, "", `#line-${line()}-${hour()}`);
+}
+el("live-line").addEventListener("change", () => { changeSelection(); saveSelection(); });
+el("live-hour").addEventListener("input", changeSelection);
+el("live-hour").addEventListener("change", saveSelection);
 el("start-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!busy && !archiveBusy && !loading.size) delete document.body.dataset.phoneRun;
   startComparison();
 });
 el("retry-archive").addEventListener("click", retryArchives);
-el("contact-desk").addEventListener("click", () => chooseContactMode("desk"));
-el("contact-go").addEventListener("click", () => chooseContactMode("go"));
-el("retry-call").addEventListener("click", requestOperatorCall);
-el("start-phone").addEventListener("click", startWithCall);
+// The server dials when the Mistral recommendation arrives; the run then carries the call's status.
+el("start-phone").addEventListener("click", () => startComparison(true));
 fetch("/config", {cache: "no-store"}).then((reply) => reply.json()).then((config) => {
   el("start-phone").hidden = !config.phone;
 }).catch(() => {});
+el("call-operator").addEventListener("click", () => {
+  if (currentRun()) act("call", {id: currentRun().id});
+});
 el("question-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const message = el("operator-question").value.trim();
@@ -865,7 +834,10 @@ document.addEventListener("animationend", (event) => {
   if (event.target.classList.contains("alerting")) event.target.classList.remove("alerting");
 });
 
-if (location.hash === "#ligne-12" || location.hash === "#line-12") el("live-line").value = "12";
+const scenarioLink = location.hash.match(/^#(?:line|ligne)-(\d+)(?:-(\d+))?$/);
+const initialLine = scenarioLink ? Number(scenarioLink[1]) : 19;
+const initialHour = scenarioLink?.[2] !== undefined ? Number(scenarioLink[2]) : initialLine === 12 ? 6 : 18;
+el("live-hour").value = String(initialHour >= 0 && initialHour < 24 ? initialHour : 18);
 el("toggle-schematic").addEventListener("click", () => setSchematicVisible(el("schematic-hud").hidden));
 el("close-schematic").addEventListener("click", () => {
   setSchematicVisible(false);

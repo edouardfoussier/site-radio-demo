@@ -1,6 +1,6 @@
 # Site Radio
 
-Site Radio helps a grid operator decide whether a power line can come out of service for maintenance. Timestral forecasts demand and generation. Grid2Op uses those forecasts to simulate how power would move through the remaining lines. Mistral Large 4 recommends whether to proceed, and the operator can approve or postpone the simulated work from the console or by phone.
+Site Radio helps a grid operator decide whether a power line can come out of service for maintenance. Timestral forecasts demand and generation. Grid2Op uses those forecasts to simulate how power would move through the remaining lines. Mistral Large 4 recommends whether to proceed, and the operator can approve or postpone the simulated work from the console after reviewing the forecast. An optional phone briefing explains the risk and answers follow-up questions.
 
 ![Case 14 grid in the operator console](docs/demo-case14/reseau-case14-3d.png)
 
@@ -27,4 +27,4 @@ site-radio-3d/operations/.venv/bin/python site-radio-3d/operations/server.py --p
 
 Open [Grid Operations](http://127.0.0.1:8768/case14/live) or [Results and architecture](http://127.0.0.1:8768/case14/resultats). The results page includes the recorded backtests. ERCOT measures forecast accuracy on historical Texas electricity demand. Case 14 measures outage decisions on a simulated grid with 14 substations and 20 lines.
 
-For a live run, configure Timestral, Mistral, ClickHouse and Langfuse in your local environment. Start with line 19, then try line 12. Compare the projected peak loading with the thermal limit and record an operator decision. The optional phone handoff also needs Twilio and a reachable HTTPS callback. [Operator setup](site-radio-3d/operations/README.md) · [Timestral server setup](timestral_api/README.md)
+For a live run, configure Timestral, Mistral, ClickHouse and Langfuse in your local environment. In the timeline, start with line 19 at 18:00, then try line 12 at 06:00. Compare the projected peak loading with the thermal limit and record an operator decision. Choose **M’appeler** after Timestral returns a recommendation to hear the briefing. This requires Twilio and a reachable HTTPS callback. [Operator setup](site-radio-3d/operations/README.md) · [Timestral server setup](timestral_api/README.md)

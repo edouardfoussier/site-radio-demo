@@ -76,6 +76,17 @@ def test_topology_is_derived_from_the_network():
     assert all({line['from_substation'], line['to_substation']} <= ids for line in topology['lines'])
 
 
+def test_a_selected_hour_sets_the_same_cutoff_for_forecast_and_replay():
+    evidence, assessment = compare.assess_request(4, 'persistence', 23)
+    outcome, replay = compare.simulate_choice(4, 'postpone', 23)
+    assert evidence['timestamp'] == '2019-01-06T23:00:00'
+    assert assessment['start'] == replay['start']
+    assert replay['transitions'][0]['observation']['timestamp'] == '2019-01-06T23:05:00'
+    assert outcome['line_id'] == 4 and 0 < outcome['steps_played'] <= 24
+    assert outcome['end_reason'] != 'scenario_complete'
+    assert set(outcome['connected_lines']) <= set(range(20))
+
+
 def test_simultaneous_starts_create_independent_grids():
     ready = Barrier(2)
 

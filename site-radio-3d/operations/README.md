@@ -83,16 +83,16 @@ Configure côté serveur les services du projet dans `site-radio-3d/operations/.
 - `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY` et `LANGFUSE_SECRET_KEY` pour tracer les calculs, les échanges avec Mistral Large 4 et la décision.
 - `CLICKHOUSE_HOST`, `CLICKHOUSE_PORT`, `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD` et `CLICKHOUSE_DATABASE`. Le serveur lit et inscrit les étapes d’un essai dans la table `grid_runs` déjà initialisée, avec les droits SQL `SELECT` et `INSERT`.
 
-1. Choisis la **ligne 19** et lance la simulation une seule fois. Le poste de conduite lance les deux calculs depuis le même état, à 18 h simulées, pour deux heures de travaux. Les jauges affichent le pic prévu avec Timestral et celui obtenu en prolongeant la dernière mesure. Une alerte signale la ligne qui risque de dépasser 100 % de sa limite. Sur ce créneau, il s’agit de la ligne 9.
+1. Choisis une des 20 lignes et une heure dans la timeline en bas. Le camion rejoint la ligne et attend la décision. L’éclairage suit l’heure sélectionnée et les deux calculs partent du même état à cette heure, pour deux heures de travaux. Pour le scénario de surcharge, choisis la **ligne 19 à 18 h**. Sur ce créneau, il s’agit de la ligne 9.
 2. Repère L19, demandée pour les travaux, et L9, qui s’illumine à l’arrivée de la prévision. L’animation signale un dépassement prévu de la limite thermique. Les jauges indiquent le pourcentage de cette limite. Lis la recommandation de Mistral Large 4 ou demande « Quelle ligne risque de dépasser sa limite si on autorise les travaux ? ».
 3. Clique sur **Repousser l’intervention** pour laisser la ligne en service, ou sur **Autoriser la coupure simulée** pour la retirer. Grid2Op déroule les 24 pas de cinq minutes, ou s’arrête plus tôt en cas de défaillance. Le résultat indique le nombre de manœuvres et le pic mesuré.
 4. Pour présenter une intervention autorisée, sélectionne la **ligne 12**, au créneau de 6 h. Les traces Langfuse sont accessibles avec un compte du projet.
 
-### Répondre par téléphone dans Case 14
+### Recevoir le briefing par téléphone dans Case 14
 
-Renseigne les variables Twilio de [`.env.example`](.env.example) dans le fichier local `site-radio-3d/operations/.env`. Pour Case 14, `SITE_RADIO_PUBLIC_URL` doit être l’adresse HTTPS de rappel qui pointe vers le serveur du HUD. Le port du tunnel doit correspondre au port réel du serveur, par exemple `8767` pour la démo locale sur ce port. Redémarre le serveur après avoir enregistré la configuration.
+Renseigne les variables Twilio de [`.env.example`](.env.example) dans le fichier local `site-radio-3d/operations/.env`. Pour Case 14, `SITE_RADIO_PUBLIC_URL` doit être l’adresse HTTPS de rappel qui pointe vers le serveur du HUD. Le port du tunnel doit correspondre au port réel du serveur, par exemple `8768` pour la commande du README principal. Redémarre le serveur après avoir enregistré la configuration.
 
-Quand la consultation Timestral attend une décision, sélectionne **on the go** pour appeler l’opérateur. Le HUD affiche l’état de l’appel. L’opérateur peut demander une explication, dire **proceed** ou taper **1** pour simuler la coupure, dire **postpone** ou taper **2** pour la reporter. Le bouton du HUD et la réponse téléphonique utilisent la même décision Grid2Op. Les boutons restent disponibles si l’appel échoue.
+Une fois la recommandation Timestral disponible, clique sur **M’appeler** pour recevoir le briefing. Mistral explique le risque du créneau choisi et répond aux questions. Raccroche, puis prends la décision dans le HUD. Les boutons de décision restent disponibles si l’appel échoue.
 
 ### Reprendre un enregistrement ClickHouse
 

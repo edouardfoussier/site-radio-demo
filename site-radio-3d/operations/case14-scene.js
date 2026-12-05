@@ -2,11 +2,46 @@
 
 // The layout and the endpoints come from Grid2Op. The equipment is a scale model of that schematic.
 window.Case14Scene = (() => {
-  const HOME = {yaw: .19, pitch: .63};
+  const HOME = {yaw: .23, pitch: .45};
+  const MIN_PITCH = .23;
+  const MAX_PITCH = 1.26;
+  const HORIZON = 0x34494e;
+  const LIGHT = [
+    [0, 0x111d34, 0x91abed, .08, .68],
+    [5, 0x222942, 0xb7bcec, .28, .85],
+    [7, 0xb47c64, 0xffc190, 1.65, 1.45],
+    [12, 0x577987, 0xfff3dd, 2.8, 1.72],
+    [17, 0x696b6b, 0xffd6a5, 2.0, 1.45],
+    [19, 0xa26252, 0xffa36e, .82, 1.12],
+    [21, 0x18263f, 0x91abed, .14, .72],
+    [24, 0x111d34, 0x91abed, .08, .68],
+  ];
+  // Illustrative demand profile for the animation. Grid2Op determines which circuits are energized.
+  const DAILY_LOAD = [
+    [0, .20], [4, .12], [7, .55], [9, .88], [12, .68],
+    [15, .77], [18, 1], [20, .87], [23, .28], [24, .20],
+  ];
+  const MIN_PULSES = 2;
+  const MAX_PULSES = 12;
   const COLORS = {normal: 0x9caeab, requested: 0x55d1ff, safe: 0xa2e1c0,
     danger: 0xff663e, caution: 0xffc15c, observed: 0xaddaca, disconnected: 0x74828a};
 
-  function create(container, topology, {onUnavailable, frame} = {}) {
+  function lineFlow(hour, lineId, risk) {
+    const next = DAILY_LOAD.findIndex(([time]) => time > hour);
+    const [fromHour, fromLoad] = DAILY_LOAD[next - 1];
+    const [toHour, toLoad] = DAILY_LOAD[next];
+    const demand = fromLoad + (toLoad - fromLoad) * (hour - fromHour) / (toHour - fromHour);
+    const lineFactor = .38 + ((lineId * 7 + 3) % 13) / 12 * .62;
+    const load = Math.max(demand * lineFactor, risk ? .80 + .16 * lineFactor : 0);
+    return {
+      load,
+      count: Math.round(MIN_PULSES + (MAX_PULSES - MIN_PULSES) * load),
+      speed: .85 + (7.4 - .85) * load,
+      strength: .53 + (.98 - .53) * load,
+    };
+  }
+
+  function create(container, topology, {onUnavailable, onCrew} = {}) {
     const T = window.THREE;
     let renderer;
     try {
@@ -26,7 +61,7 @@ window.Case14Scene = (() => {
     container.append(canvas, labels);
 
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    renderer.setClearColor(0x3a4e53);
+    renderer.setClearColor(HORIZON);
     renderer.toneMapping = T.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.12;
     renderer.shadowMap.enabled = true;
@@ -35,9 +70,10 @@ window.Case14Scene = (() => {
     renderer.shadowMap.needsUpdate = true;
 
     const scene = new T.Scene();
-    scene.fog = new T.FogExp2(0x3a4e53, 0.006);
-    const camera = new T.OrthographicCamera(-12, 12, 8, -8, .1, 160);
-    scene.add(new T.HemisphereLight(0xeafffa, 0x629194, 1.7));
+    scene.fog = new T.Fog(HORIZON, 32, 180);
+    const camera = new T.PerspectiveCamera(49, 1, .1, 600);
+    const fill = new T.HemisphereLight(0xeafffa, 0x629194, 1.7);
+    scene.add(fill);
     const key = new T.DirectionalLight(0xffedcd, 2.4);
     key.position.set(-12, 20, 6);
     key.castShadow = true;
@@ -75,8 +111,8 @@ window.Case14Scene = (() => {
     const xs = topology.substations.map(s => s.x), ys = topology.substations.map(s => s.y);
     const xmin = Math.min(...xs), xmax = Math.max(...xs), ymin = Math.min(...ys), ymax = Math.max(...ys);
     const scale = 21 / Math.max(xmax - xmin, ymax - ymin, 1);
-    const boardWidth = (xmax - xmin) * scale + 2.45;
-    const boardDepth = (ymax - ymin) * scale + 2.1;
+    const siteWidth = (xmax - xmin) * scale + 2.45;
+    const siteDepth = (ymax - ymin) * scale + 2.1;
     const stationPins = [];
     function pin(text, className) {
       const elem = document.createElement("span");
@@ -86,38 +122,41 @@ window.Case14Scene = (() => {
       return elem;
     }
 
-    // A cut-edge instrument base and fine construction grid keep the schematic readable while orbiting.
-    function slab(width, depth, y, height, color) {
-      const a = width / 2, b = depth / 2, cut = .46;
-      const shape = new T.Shape();
-      const contour = [[-a+cut,-b],[a-cut,-b],[a,-b+cut],[a,b-cut],[a-cut,b],[-a+cut,b],[-a,b-cut],[-a,-b+cut]];
-      contour.forEach(([x, z], i) => i ? shape.lineTo(x, z) : shape.moveTo(x, z));
-      shape.closePath();
-      const geometry = new T.ExtrudeGeometry(shape, {depth:height, bevelEnabled:false});
-      geometry.rotateX(-Math.PI / 2);
-      const mesh = new T.Mesh(geometry, new T.MeshStandardMaterial({color, roughness:.88}));
-      mesh.position.y = y;
-      mesh.receiveShadow = true;
-      scene.add(mesh);
-    }
-    slab(boardWidth, boardDepth, -.46, .29, 0x283b40);
-    slab(boardWidth-.05, boardDepth-.05, -.17, .055, 0x497075);
-    slab(boardWidth-.08, boardDepth-.08, -.115, .115, 0x304647);
-    const lattice = [];
-    const halfW = boardWidth/2-.4, halfD = boardDepth/2-.4;
-    for (let x = -Math.floor(halfW); x <= halfW; x++) lattice.push(x,.009,-halfD,x,.009,halfD);
-    for (let z = -Math.floor(halfD); z <= halfD; z++) lattice.push(-halfW,.009,z,halfW,.009,z);
-    const gridGeo = new T.BufferGeometry();
-    gridGeo.setAttribute("position", new T.Float32BufferAttribute(lattice, 3));
-    scene.add(new T.LineSegments(gridGeo, new T.LineBasicMaterial({color:0x6b8983,transparent:true,opacity:.22})));
+    // The ground extends past the camera's fog and clipping distances in every direction.
+    const groundGeometry = new T.PlaneGeometry(1600, 1600).rotateX(-Math.PI / 2);
+    const groundMaterial = new T.MeshStandardMaterial({color: 0x263936, roughness: 1});
+    groundMaterial.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec2 groundXZ;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\ngroundXZ = position.xz;");
+      shader.fragmentShader = shader.fragmentShader
+        .replace("#include <common>", `#include <common>
+          varying vec2 groundXZ;
+          float gridStroke(float spacing) {
+            vec2 cells = groundXZ / spacing;
+            vec2 pixel = max(fwidth(cells), vec2(0.0001));
+            vec2 edge = abs(fract(cells + 0.5) - 0.5);
+            vec2 line = 1.0 - smoothstep(pixel * 0.12, pixel * 1.05, edge);
+            line *= 1.0 - smoothstep(vec2(0.16), vec2(0.52), pixel);
+            return max(line.x, line.y);
+          }`)
+        .replace("#include <color_fragment>", `#include <color_fragment>
+          float grid = max(gridStroke(1.0) * 0.35, gridStroke(5.0) * 0.62);
+          diffuseColor.rgb *= 1.0 + grid;
+        `);
+    };
+    const ground = new T.Mesh(groundGeometry, groundMaterial);
+    ground.receiveShadow = true;
+    scene.add(ground);
 
     // Four tapered legs, cross braces and a transverse insulator arm on each lattice tower.
     function tower(x, z, yaw, height) {
       const c = Math.cos(yaw), s = Math.sin(yaw);
       const p = (dx, y, dz) => V(x+dx*c-dz*s, y, z+dx*s+dz*c);
       const foot = .235, waist = .085, head = height-.18;
+      box(0x526862, x, .026, z, .72, .052, .72);
       for (const [dx,dz] of [[-1,-1],[-1,1],[1,-1],[1,1]]) {
-        rod(0xb5c6c1,p(dx*foot,.1,dz*foot),p(dx*waist,head,dz*waist),.068);
+        rod(0xb5c6c1,p(dx*foot,.055,dz*foot),p(dx*waist,head,dz*waist),.068);
       }
       for (const side of [-1,1]) {
         rod(0x96afa9,p(-foot,.2,side*foot),p(.135,height*.65,side*.135),.038);
@@ -223,7 +262,10 @@ window.Case14Scene = (() => {
         scene.add(group);
         const anchor=curves[1].getPointAt(.52);
         anchor.y+=.14;
-        circuits.set(edge.id,{group,material,glowMaterial,corona,band,anchor});
+        const stop = anchor.clone().addScaledVector(normal, .86).setY(0);
+        circuits.set(edge.id,{group,material,glowMaterial,corona,band,anchor,stop,
+          samples: curves[1].getSpacedPoints(48), length: curves[1].getLength(), energized: true, risk: null,
+          phase: 0});
       });
     }
     for (const {geometry,color,transforms} of batches.values()) {
@@ -235,17 +277,169 @@ window.Case14Scene = (() => {
       scene.add(mesh);
     }
 
+    const truck = new T.Group();
+    truck.name = "maintenance-truck";
+    const depot = V(siteWidth / 2 - 1.5, 0, siteDepth / 2 - .3);
+    truck.position.copy(depot);
+    scene.add(truck);
+    const truckMaterials = new Map();
+    function truckPart(geometry, color, x, y, z, w, h, d) {
+      if (!truckMaterials.has(color)) truckMaterials.set(color, new T.MeshStandardMaterial({color, roughness: .62}));
+      const mesh = new T.Mesh(geometry, truckMaterials.get(color));
+      mesh.position.set(x, y, z);
+      mesh.scale.set(w, h, d);
+      mesh.castShadow = true;
+      truck.add(mesh);
+      return mesh;
+    }
+    truckPart(cube, 0x282e36, 0, .22, 0, .7, .19, 1.48);
+    truckPart(cube, 0xffb33e, 0, .42, -.24, .69, .37, .82);
+    truckPart(cube, 0xffe6a8, 0, .43, .43, .67, .42, .55);
+    truckPart(cube, 0x2d5663, 0, .52, .715, .52, .16, .025);
+    truckPart(cube, 0x26373e, 0, .24, .727, .68, .09, .11);
+    for (const x of [-.36, .36]) for (const z of [-.48, .47]) {
+      truckPart(cylinder, 0x181e24, x, .14, z, .29, .145, .29).rotation.z = Math.PI / 2;
+      truckPart(cylinder, 0xa9b8bd, x * 1.22, .14, z, .12, .025, .12).rotation.z = Math.PI / 2;
+    }
+    const beacon = truckPart(cube, 0xff9a29, 0, .67, .42, .28, .075, .14);
+    beacon.material.emissive.setHex(0xf77916);
+    const route = new T.Line(new T.BufferGeometry(), new T.LineDashedMaterial({
+      color: 0xf3cb7e, transparent: true, opacity: .7, dashSize: .22, gapSize: .13,
+    }));
+    route.visible = false;
+    scene.add(route);
+    const truckPin = pin("", "grid3d-truck-tag");
+    truckPin.hidden = true;
+    const truckPinPoint = V(0, 0, 0);
+    const travelDirection = V(0, 0, 0);
+    const travelPoint = V(0, 0, 0);
+    let delivery = null, crewTarget = null, lightingHour = null;
+
+    const flowGeometry = new T.BufferGeometry();
+    const capacity = circuits.size * MAX_PULSES;
+    const flowPositions = new T.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(T.DynamicDrawUsage);
+    const flowColors = new T.BufferAttribute(new Float32Array(capacity * 3), 3).setUsage(T.DynamicDrawUsage);
+    const flowStyles = new T.BufferAttribute(new Float32Array(capacity * 2), 2).setUsage(T.DynamicDrawUsage);
+    flowGeometry.setAttribute("position", flowPositions);
+    flowGeometry.setAttribute("tint", flowColors);
+    flowGeometry.setAttribute("style", flowStyles);
+    const flow = new T.Points(flowGeometry, new T.ShaderMaterial({
+      uniforms: {pixels: {value: renderer.getPixelRatio()}},
+      vertexShader: `attribute vec3 tint; attribute vec2 style; uniform float pixels;
+        varying vec3 beam; varying float strength;
+        void main() { beam = tint; strength = style.y; gl_PointSize = style.x * pixels;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+      fragmentShader: `varying vec3 beam; varying float strength;
+        void main() { float radius = length(gl_PointCoord - 0.5) * 2.0;
+          float core = 1.0 - smoothstep(0.06, 0.42, radius);
+          float halo = pow(max(1.0 - radius, 0.0), 1.7);
+          gl_FragColor = vec4(mix(beam, vec3(1.0), 0.38 * core), max(core, 0.8 * halo) * strength); }`,
+      transparent: true, depthWrite: false, blending: T.AdditiveBlending,
+    }));
+    flow.frustumCulled = false;
+    scene.add(flow);
+    const flowPoint = V(0, 0, 0);
+    const flowColorsByRisk = {
+      normal: new T.Color(0x65f4d2), danger: new T.Color(0xff5634), caution: new T.Color(0xffc35d),
+    };
+    const quietWire = new T.Color(0x627b85);
+    const busyWire = new T.Color(0xb9ded0);
+    let activeFlows = 0;
+
+    function renderFlow(elapsed) {
+      flow.visible = !reduced.matches && activeFlows > 0;
+      if (!flow.visible) return;
+      let particle = 0;
+      for (const [id, circuit] of circuits) {
+        if (!circuit.energized) continue;
+        const color = flowColorsByRisk[circuit.risk ?? "normal"];
+        const {load, count, speed, strength} = circuit.flow;
+        circuit.phase = (circuit.phase + elapsed * speed / Math.max(circuit.length, 2)) % 1;
+        const size = T.MathUtils.lerp(11, 19, load) + (circuit.risk ? 4 : 0);
+        for (let i = 0; i < count; i++) {
+          const progress = (circuit.phase + id * .13 + i / count) % 1;
+          const span = (i % 2 ? 1 - progress : progress) * (circuit.samples.length - 1);
+          const index = Math.min(Math.floor(span), circuit.samples.length - 2);
+          flowPoint.lerpVectors(circuit.samples[index], circuit.samples[index + 1], span - index);
+          flowPositions.setXYZ(particle, flowPoint.x, flowPoint.y + .055, flowPoint.z);
+          flowColors.setXYZ(particle, color.r, color.g, color.b);
+          flowStyles.setXY(particle, size, strength);
+          particle++;
+        }
+      }
+      flowGeometry.setDrawRange(0, particle);
+      flowPositions.needsUpdate = flowColors.needsUpdate = flowStyles.needsUpdate = true;
+    }
+
+    function moveCrew(lineId, returning) {
+      const stop = circuits.get(lineId)?.stop;
+      if (!stop) return;
+      const targetKey = returning ? "depot" : lineId;
+      if (targetKey === crewTarget) return;
+      crewTarget = targetKey;
+      const start = truck.position.clone();
+      const end = returning ? depot : stop;
+      const distance = start.distanceTo(end);
+      const mid = start.clone().lerp(end, .5);
+      mid.z += Math.min(1.7, distance * .22);
+      const path = new T.CatmullRomCurve3([start, mid, end.clone()]);
+      delivery = {path, started: performance.now(), duration: T.MathUtils.clamp(distance * 175, 850, 2850), lineId, returning};
+      route.geometry.setFromPoints(path.getPoints(48).map(point => point.setY(.035)));
+      route.computeLineDistances();
+      route.visible = !reduced.matches && distance > .05;
+      onCrew?.(returning ? "returning" : "driving", lineId);
+    }
+
+    function animateCrew(now) {
+      if (!delivery) return;
+      const {path, started, duration, lineId, returning} = delivery;
+      const t = reduced.matches ? 1 : T.MathUtils.clamp((now - started) / duration, 0, 1);
+      const progress = t * t * (3 - 2 * t);
+      path.getPointAt(progress, truck.position);
+      path.getTangentAt(progress, travelDirection);
+      truck.rotation.y = Math.atan2(travelDirection.x, travelDirection.z);
+      renderer.shadowMap.needsUpdate = true;
+      if (t === 1) {
+        delivery = null;
+        route.visible = false;
+        onCrew?.(returning ? "depot" : "waiting", lineId);
+      }
+      truckPin.textContent = returning ? "TRUCK · RETURNING" : `TRUCK · L${lineId}`;
+      truckPin.hidden = returning && !delivery;
+      placeTruckLabel();
+    }
+
+    function setLighting(hour) {
+      if (!Number.isInteger(hour) || hour < 0 || hour > 23 || hour === lightingHour) return;
+      lightingHour = hour;
+      const end = LIGHT.findIndex(([time]) => time > hour);
+      const [fromTime, fromSky, fromSun, fromKey, fromFill] = LIGHT[end - 1];
+      const [toTime, toSky, toSun, toKey, toFill] = LIGHT[end];
+      const t = (hour - fromTime) / (toTime - fromTime);
+      const sky = new T.Color(fromSky).lerp(new T.Color(toSky), t);
+      renderer.setClearColor(sky);
+      scene.fog.color.copy(sky);
+      key.color.setHex(fromSun).lerp(new T.Color(toSun), t);
+      key.intensity = T.MathUtils.lerp(fromKey, toKey, t);
+      fill.intensity = T.MathUtils.lerp(fromFill, toFill, t);
+      const sun = Math.PI * (hour - 6) / 12;
+      key.position.set(-25 * Math.cos(sun), Math.max(4, 25 * Math.sin(sun)), -10);
+      rim.intensity = hour < 6 || hour >= 21 ? .42 : .86;
+      renderer.shadowMap.needsUpdate = true;
+      container.dataset.lightingHour = String(hour);
+    }
+
     const activePins = [pin("","grid3d-tag"),pin("","grid3d-tag")];
     const pinStyle = "position:absolute;transform:translate(-50%,-100%);white-space:nowrap;letter-spacing:.025em;font:700 11px/1.2 ui-monospace,monospace;padding:3px 6px;border-radius:4px;color:#0c2022;box-shadow:0 2px 6px #001312a0";
     activePins.forEach(elem=>{ elem.style.cssText=pinStyle;elem.hidden=true; });
     const pinAnchors = new Map();
     const corners = [];
-    for (const x of [-boardWidth/2,boardWidth/2]) for (const z of [-boardDepth/2,boardDepth/2]) {
-      corners.push(V(x,-.46,z),V(x,1.72,z));
+    for (const x of [-siteWidth/2,siteWidth/2]) for (const z of [-siteDepth/2,siteDepth/2]) {
+      corners.push(V(x,0,z),V(x,1.72,z));
     }
-    const target=V(0,.35,0), projected=V(0,0,0);
+    const target=V(0,.65,0), projected=V(0,0,0), orbit=V(0,0,0);
     let yaw=HOME.yaw, pitch=HOME.pitch, zoomLevel=1, width=0, height=0;
-    let active=true, disposed=false, frameId=0, pulseUntil=0, pulseLine=null, lastPulseKey="";
+    let active=true, disposed=false, frameId=0, pulseUntil=0, pulseLine=null, lastPulseKey="", renderedAt=0;
     const reduced=window.matchMedia("(prefers-reduced-motion: reduce)");
     const baseColor=new T.Color(), flare=new T.Color(0xffa34f);
     function sizeCamera() {
@@ -253,37 +447,45 @@ window.Case14Scene = (() => {
       height=container.clientHeight;
       if (!width || !height) return;
       renderer.setSize(width,height,false);
-      const compact=T.MathUtils.clamp((1.7-width/height)/.65,0,1);
-      const elevation=T.MathUtils.clamp(pitch+.22*compact,.30,1.42);
-      const azimuth=yaw+.49*compact;
+      const aspect=width/height;
+      const compact=T.MathUtils.clamp((1.25-aspect)/.6,0,1);
+      const elevation=T.MathUtils.clamp(pitch+.14*compact,MIN_PITCH,MAX_PITCH);
+      const azimuth=yaw+.34*compact;
       const cp=Math.cos(elevation);
-      camera.position.set(42*cp*Math.sin(azimuth),42*Math.sin(elevation),42*cp*Math.cos(azimuth)).add(target);
-      camera.up.set(0,1,0);
+      orbit.set(cp*Math.sin(azimuth),Math.sin(elevation),cp*Math.cos(azimuth));
+      camera.position.copy(target).add(orbit);
       camera.lookAt(target);
       camera.updateMatrixWorld();
-      let halfX=0,halfY=0;
+      // Fit to viewport proportions so overlay contents and visibility cannot move the camera.
+      const verticalSlope=Math.tan(T.MathUtils.degToRad(camera.fov/2));
+      const fitX=verticalSlope*aspect*T.MathUtils.lerp(.84,.96,compact);
+      const fitY=verticalSlope*T.MathUtils.lerp(.9,.64,compact);
+      let distance=0;
+      let closestDepth=0;
       for (const corner of corners) {
         projected.copy(corner).applyMatrix4(camera.matrixWorldInverse);
-        halfX=Math.max(halfX,Math.abs(projected.x));
-        halfY=Math.max(halfY,Math.abs(projected.y));
+        const depth=projected.z+1;
+        distance=Math.max(distance,depth+Math.max(Math.abs(projected.x)/fitX,Math.abs(projected.y)/fitY));
+        closestDepth=Math.max(closestDepth,depth);
       }
-      const aspect=width/height;
-      const bounds=frame?.() ?? {left:0,top:0,right:width,bottom:height};
-      const frameWidth=Math.max(120,bounds.right-bounds.left);
-      const frameHeight=Math.max(120,bounds.bottom-bounds.top);
-      const scale=1.12*Math.max(2*halfX/frameWidth,2*halfY/frameHeight)/zoomLevel;
-      const extent=height*scale/2;
-      const offsetX=scale*(width-bounds.left-bounds.right)/2;
-      const offsetY=scale*(bounds.top+bounds.bottom-height)/2;
-      Object.assign(camera,{left:offsetX-extent*aspect,right:offsetX+extent*aspect,
-        top:offsetY+extent,bottom:offsetY-extent});
+      camera.position.copy(target).addScaledVector(orbit,Math.max(closestDepth+2,distance/zoomLevel));
+      camera.aspect=aspect;
       camera.updateProjectionMatrix();
+      camera.updateMatrixWorld();
     }
     function screen(point) {
       projected.copy(point).project(camera);
       return {x:(projected.x+1)*width/2,y:(1-projected.y)*height/2};
     }
+    function placeTruckLabel() {
+      if (truckPin.hidden) return;
+      truckPinPoint.copy(truck.position).add(travelPoint.set(0, .78, 0));
+      const {x, y} = screen(truckPinPoint);
+      truckPin.style.left = `${x}px`;
+      truckPin.style.top = `${y}px`;
+    }
     function placeLabels() {
+      placeTruckLabel();
       const occupied=[];
       for (const [elem, anchor] of pinAnchors) {
         const {x,y}=screen(anchor);
@@ -308,6 +510,14 @@ window.Case14Scene = (() => {
     function render(now) {
       frameId=0;
       if (!active || disposed || !width || !height) return;
+      if (!reduced.matches && activeFlows && now - renderedAt < 30) {
+        schedule();
+        return;
+      }
+      const elapsed = Math.min((now - renderedAt) / 1000, .1);
+      renderedAt = now;
+      animateCrew(now);
+      renderFlow(elapsed);
       const circuit=circuits.get(pulseLine);
       if (circuit) {
         const remaining=Math.max(0,pulseUntil-now);
@@ -319,7 +529,7 @@ window.Case14Scene = (() => {
         if (!circuit.group.userData.pulsing) pulseLine=null;
       }
       renderer.render(scene,camera);
-      if (pulseLine!==null) schedule();
+      if (pulseLine!==null || delivery || (!reduced.matches && activeFlows)) schedule();
     }
     function schedule() {
       if (active && !disposed && !frameId) frameId=requestAnimationFrame(render);
@@ -327,32 +537,43 @@ window.Case14Scene = (() => {
     function refresh() { sizeCamera();placeLabels();schedule(); }
     function update(view) {
       if (disposed || !view) return;
+      setLighting(view.hour);
+      const currentHour = lightingHour ?? 18;
       pinAnchors.clear();
       activePins.forEach(elem=>{elem.hidden=true;});
       const completed=view.stage==="completed";
+      moveCrew(view.requestLine, completed && view.choice === "postpone");
       const risk=completed ? null : view.risk;
       const riskKey=risk && Number.isInteger(view.highlightLine) ? [view.runId,view.highlightLine,risk].join(":") : "";
       const freshRisk=riskKey && riskKey!==lastPulseKey;
       lastPulseKey=riskKey;
       let nextPin=0;
+      activeFlows = 0;
       for (const [id,circuit] of circuits) {
         const isRequest=id===view.requestLine;
         const isPeak=id===view.highlightLine;
+        circuit.risk = view.risks?.get(id) ?? null;
+        circuit.flow = lineFlow(currentHour, id, circuit.risk);
+        circuit.energized = (view.inService?.has(id) ?? true) && !(isRequest && completed && view.choice === "proceed");
+        if (circuit.energized) activeFlows++;
         let role="normal";
-        if (isRequest) role=completed && view.choice==="proceed" ? "disconnected" : "requested";
+        if (isRequest) role="requested";
         if (isPeak) role=risk || (completed ? "observed" : "peak");
+        if (circuit.risk) role=circuit.risk;
+        if (!circuit.energized) role="disconnected";
         const observedHot=role==="observed" && Number.isFinite(view.peakPct) && view.peakPct>100;
         const color=COLORS[observedHot ? "danger" : role==="peak" ? "safe" : role];
         circuit.group.userData.role=role;
         circuit.group.userData.pulsing=false;
-        circuit.material.color.setHex(color);
+        if (role === "normal") circuit.material.color.copy(quietWire).lerp(busyWire, circuit.flow.load);
+        else circuit.material.color.setHex(color);
         circuit.glowMaterial.color.setHex(color);
-        circuit.glowMaterial.opacity=(risk && isPeak) ? .40 : .095;
-        circuit.band.visible=Boolean(risk && isPeak);
+        circuit.glowMaterial.opacity=circuit.risk ? .32 : .095;
+        circuit.band.visible=Boolean(circuit.risk && circuit.energized);
         circuit.band.material.color.setHex(color);
         circuit.band.material.opacity=.27;
         circuit.corona.visible=role!=="normal" && role!=="disconnected";
-        if (role==="normal") continue;
+        if (!isRequest && !isPeak) continue;
         const elem=activePins[nextPin++];
         elem.hidden=false;
         elem.dataset.lineId=String(id);
@@ -362,7 +583,8 @@ window.Case14Scene = (() => {
         elem.textContent="L"+id+(role==="disconnected" ? " · open" : value);
         pinAnchors.set(elem,circuit.anchor);
       }
-      if (!riskKey || reduced.matches) {
+      container.dataset.energizedLines = String(activeFlows);
+      if (!riskKey || reduced.matches || !circuits.get(view.highlightLine)?.energized) {
         pulseLine=null;
       } else if (freshRisk) {
         pulseLine=view.highlightLine;
@@ -391,7 +613,7 @@ window.Case14Scene = (() => {
     function move(event) {
       if(!drag || !event.isPrimary) return;
       yaw=drag.yaw-(event.clientX-drag.x)*.008;
-      pitch=T.MathUtils.clamp(drag.pitch+(event.clientY-drag.y)*.006,.30,1.34);
+      pitch=T.MathUtils.clamp(drag.pitch+(event.clientY-drag.y)*.006,MIN_PITCH,MAX_PITCH);
       refresh();
     }
     function release() {drag=null;canvas.style.cursor="grab";}
@@ -400,8 +622,8 @@ window.Case14Scene = (() => {
       switch(event.key) {
         case "ArrowLeft": yaw-=.13;break;
         case "ArrowRight": yaw+=.13;break;
-        case "ArrowUp": pitch=Math.min(1.34,pitch+.10);break;
-        case "ArrowDown": pitch=Math.max(.30,pitch-.10);break;
+        case "ArrowUp": pitch=Math.min(MAX_PITCH,pitch+.10);break;
+        case "ArrowDown": pitch=Math.max(MIN_PITCH,pitch-.10);break;
         default: return;
       }
       event.preventDefault();refresh();
@@ -455,7 +677,7 @@ window.Case14Scene = (() => {
     container.addEventListener("keydown",keyboard);
     reduced.addEventListener("change",handleReduced);
     refresh();
-    return {update,reset,zoom,refresh,setActive,dispose};
+    return {update,reset,zoom,setActive,dispose};
   }
-  return {create};
+  return {create, lineFlow};
 })();

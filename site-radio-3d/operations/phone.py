@@ -71,9 +71,10 @@ def _listen(lines: list[str], options: list[dict], action_url: str, record: bool
     hints = ", ".join(WORDS[o["key"]][1] for o in options if o["key"] in WORDS)
     hints = ", ".join(filter(None, [hints, "yes, no, approve, go ahead, repeat", *(o["label"] for o in options)]))
     # Listen only once the agent has finished: a Gather around the speech takes line echo as an answer.
+    gather = 'input="dtmf speech" numDigits="1"' if options else 'input="speech"'
     return (
         head + "".join(lines)
-        + f'<Gather input="dtmf speech" numDigits="1" timeout="8" speechTimeout="auto" speechModel="phone_call" {VOICE} '
+        + f'<Gather {gather} timeout="8" speechTimeout="auto" speechModel="phone_call" {VOICE} '
         f'action={quoteattr(action_url)} method="POST" hints={quoteattr(hints)}></Gather>' + silence
     )
 
@@ -89,8 +90,11 @@ def script(briefing: str, options: list[dict]) -> list[str]:
         # Only the recommendation carries its forecast; the operator can ask about the others.
         detail = f" {option['detail']}" if option.get("detail") and option.get("recommended") else ""
         lines.append(f"Option {option['key']}: {option['label']}.{detail}")
-    lines.append("How do you want to proceed? Say yes, no, or an option number, or ask me a question. "
-                 "Press 9 to hear this again.")
+    if options:
+        lines.append("How do you want to proceed? Say yes, no, or an option number, or ask me a question. "
+                     "Press 9 to hear this again.")
+    else:
+        lines.append("Ask me a question about the forecast, or hang up and make your decision on the dashboard.")
     return lines
 
 

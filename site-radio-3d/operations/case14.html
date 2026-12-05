@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="fr">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Maintenance case14 · Site Radio</title>
+  <title>Case 14 maintenance decisions · Site Radio</title>
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/case14.css">
   <script defer src="/case14.js"></script>
@@ -11,26 +11,26 @@
 <body class="case14">
   <header class="masthead">
     <div class="masthead-inner">
-      <a class="wordmark" href="/" aria-label="Site Radio — accueil"><span class="beacon" aria-hidden="true"></span>Site Radio</a>
-      <span class="masthead-context">Grid2Op / case14</span>
-      <a class="home-link" id="open-simulation" href="/case14/live">Lancer une simulation <span aria-hidden="true">↗</span></a>
+      <a class="wordmark" href="/" aria-label="Site Radio home"><span class="beacon" aria-hidden="true"></span>Site Radio</a>
+      <span class="masthead-context">Grid2Op / Case 14</span>
+      <a class="home-link" id="open-simulation" href="/case14/live">Run a simulation <span aria-hidden="true">↗</span></a>
     </div>
   </header>
   <main class="workspace">
     <div class="page-heading">
       <div>
-        <p class="eyebrow">Rejeu en lecture seule</p>
-        <h1>Décisions de maintenance</h1>
+        <p class="eyebrow">Read-only replay</p>
+        <h1>Maintenance decisions</h1>
       </div>
-      <nav id="switcher" aria-label="Choisir la demande de maintenance" hidden>
-        <a href="#ligne-19">Ligne 19</a>
-        <a href="#ligne-12">Ligne 12</a>
+      <nav id="switcher" aria-label="Choose a maintenance request" hidden>
+        <a href="#ligne-19">Line 19</a>
+        <a href="#ligne-12">Line 12</a>
       </nav>
     </div>
 
     <div id="state" class="state" role="status">
-      <span id="state-message">Lecture des deux runs dans ClickHouse…</span>
-      <button id="retry" type="button" hidden>Réessayer</button>
+      <span id="state-message">Loading both runs from ClickHouse…</span>
+      <button id="retry" type="button" hidden>Try again</button>
     </div>
 
     <article id="case14-run" hidden aria-labelledby="decision">
@@ -41,33 +41,33 @@
           <p id="rationale"></p>
         </div>
         <div class="reading">
-          <span>Pic prévu · Timestral médian</span>
+          <span>Predicted peak · Timestral median</span>
           <strong id="headline-peak"></strong>
-          <span>de la limite de charge</span>
+          <span>of the thermal limit</span>
         </div>
       </header>
 
       <div class="panels">
         <section class="panel" aria-labelledby="chart-title">
-          <h3 id="chart-title">Charge maximale en cas de coupure</h3>
-          <p class="panel-subtitle">Pic sur la ligne la plus chargée du réseau.</p>
-          <div class="scale" aria-hidden="true"><span>Limite 100 %</span></div>
+          <h3 id="chart-title">Peak loading during the outage</h3>
+          <p class="panel-subtitle">Peak on the most heavily loaded line, as a percentage of its thermal limit.</p>
+          <div class="scale" aria-hidden="true"><span>100% limit</span></div>
           <div id="peaks"></div>
           <p id="replay-note" class="replay-note"></p>
         </section>
 
         <section class="panel" aria-labelledby="history-title">
-          <h3 id="history-title">Journal de décision</h3>
+          <h3 id="history-title">Decision log</h3>
           <dl class="journal">
-            <div><dt>Prévision</dt><dd id="forecast"></dd></div>
-            <div><dt>Décision et revue</dt><dd id="agents"></dd></div>
-            <div><dt>Validation humaine</dt><dd id="approval"></dd></div>
-            <div><dt>Action dans Grid2Op</dt><dd id="outcome"></dd></div>
+            <div><dt>Forecast</dt><dd id="forecast"></dd></div>
+            <div><dt>Agent and reviewer</dt><dd id="agents"></dd></div>
+            <div><dt>Operator approval</dt><dd id="approval"></dd></div>
+            <div><dt>Grid2Op outcome</dt><dd id="outcome"></dd></div>
           </dl>
-          <a id="trace" class="trace-link" target="_blank" rel="noopener noreferrer">Ouvrir la trace Langfuse <span aria-hidden="true">↗</span></a>
+          <a id="trace" class="trace-link" target="_blank" rel="noopener noreferrer">Open Langfuse trace <span aria-hidden="true">↗</span></a>
         </section>
       </div>
-      <footer class="source"><span>Archive ClickHouse</span><code id="run-id"></code></footer>
+      <footer class="source"><span>ClickHouse archive</span><code id="run-id"></code></footer>
     </article>
   </main>
 </body>

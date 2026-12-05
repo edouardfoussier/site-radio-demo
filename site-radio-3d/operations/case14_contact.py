@@ -46,11 +46,13 @@ class OperatorCallHandoff:
         return db
 
     def request(self, data, *, start_call=None):
+        from benchmarks.power_grid.case14_compare import LINE_COUNT
+
         if not isinstance(data, dict) or set(data) - {"request_id", "line_id", "run_id"}:
             return 400, {"error": "Invalid call request."}
         line_id = data.get("line_id")
-        if type(line_id) is not int or line_id not in (12, 19):
-            return 400, {"error": "Select line 12 or line 19."}
+        if type(line_id) is not int or not 0 <= line_id < LINE_COUNT:
+            return 400, {"error": f"Select a Case 14 line from 0 to {LINE_COUNT - 1}."}
         try:
             request_id = str(UUID(str(data.get("request_id"))))
             run_id = None if data.get("run_id") is None else str(UUID(str(data["run_id"])))

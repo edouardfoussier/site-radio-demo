@@ -176,6 +176,8 @@ def take_turn(session,token,form,base,here,turn):
 
 
 class PhoneApproval:
+    call_timeout = None
+
     def phone_briefing(self, approval):
         return approvals.briefing(approval)
 
@@ -207,7 +209,11 @@ class PhoneApproval:
             url = (f"{base}/phone/prompt?approval={approval.token}" if base
                    else phone.notice_url(briefing, approval.options))
             approval.call["sid"] = phone.place_call(url)
+            deadline = time.monotonic() + self.call_timeout if self.call_timeout else None
             while self.approval is approval:
+                if deadline and time.monotonic() >= deadline:
+                    approval.call["status"] = "completed"
+                    break
                 status = phone.call_status(approval.call["sid"])
                 if self.approval is not approval:
                     break
@@ -235,38 +241,32 @@ CASE14_CALL_PROMPT = (
     "You are the Case 14 maintenance advisor for a synthetic power grid in Grid2Op. "
     "Answer the operator's question in one or two short spoken English sentences using the supplied "
     "forecast and briefing. State when the data cannot answer a question. The outage is simulated. "
-    "Leave decision null and ask the operator to say proceed or postpone, or use the keypad."
+    "Leave decision null. The operator makes every decision in the dashboard."
 )
 
 
 class Case14Phone(PhoneApproval):
+    call_timeout = 300
+
     def __init__(self, consultation):
         self.run = consultation
         self.lock = consultation.lock
         self.approval = self.caller = None
-        self.call = {"status": "off", "to": None, "error": None}
+        self.call = None
 
     def start(self):
         line = phone.settings()
         if not line:
-            return
+            raise Case14Error(503, "Configure the Twilio account and operator's number to request a briefing.", stage="phone")
         try:
             url = urlsplit(line["public_url"])
             valid = url.scheme == "https" and bool(url.hostname) and not url.query and not url.fragment
         except ValueError:
             valid = False
         if not valid:
-            self.call.update(status="off", error="Set a public HTTPS callback URL for Case 14 phone approval.")
-            return
-        choices = [
-            ("proceed", "Proceed with the simulated outage", "Grid2Op simulates opening the selected line."),
-            ("postpone", "Postpone maintenance", "Grid2Op simulates keeping the selected line in service."),
-        ]
-        options = [dict(key=str(i), tool=choice, label=label, detail=detail,
-                        recommended=choice == self.run.recommendation)
-                   for i, (choice, label, detail) in enumerate(choices, 1)]
+            raise Case14Error(503, "Set a public HTTPS callback URL for the Case 14 briefing.", stage="phone")
         approval = approvals.Approval(0, self.run.assessment.get("timestamp", ""), self.run.recommendation,
-                                      self.run.chat[0]["content"], [], options, [])
+                                      self.run.chat[0]["content"], [], [], [])
         self.call = approval.call
         self.ask(approval)
 
@@ -274,8 +274,8 @@ class Case14Phone(PhoneApproval):
         return {key: self.call[key] for key in ("status", "to", "error")}
 
     def phone_briefing(self, approval):
-        return (f"Hello, this is the Case 14 maintenance advisor. We are testing an outage on line {self.run.line_id} "
-                f"in Grid2Op. {approval.reason}")
+        return (f"This is the Case 14 maintenance briefing for line {self.run.line_id} at {self.run.hour:02d}:00. "
+                f"The outage is simulated in Grid2Op. {approval.reason}")
 
     def ring(self, approval, base):
         try:
@@ -295,23 +295,13 @@ class Case14Phone(PhoneApproval):
                 PENDING.pop(approval.token, None)
 
     def hear(self, approval, form):
-        choice = phone.parse_choice({"Digits": form.get("Digits")}, approval.options)
-        if choice == "repeat":
-            return None, None
-        if choice:
-            return choice, None
         speech = phone_speech(form)
         phrase = "" if "?" in speech else " ".join(re.findall(r"[a-z0-9]+", speech.lower()))
         if phrase in {"repeat", "repeat please"}:
             return None, None
-        # A question that mentions an option must not be interpreted as approval.
-        if phrase in {"proceed", "proceed with the simulated outage", "option one", "option 1", "one", "1"}:
-            return "1", None
-        if phrase in {"postpone", "postpone maintenance", "no", "option two", "option 2", "two", "2"}:
-            return "2", None
-        if phrase in {"yes", "yes go ahead", "follow your recommendation"}:
-            return ("1" if self.run.recommendation == "proceed" else "2"), None
-        say = "Say proceed or postpone, or use your keypad."
+        if phrase in {"proceed", "postpone", "approve", "yes", "no"}:
+            return None, "Please make your decision on the dashboard."
+        say = "Ask me about the forecast or make your decision on the dashboard."
         if speech and mistral_available():
             try:
                 if self.caller is None:
@@ -332,24 +322,11 @@ class Case14Phone(PhoneApproval):
             approval.dialogue.append({"operator": speech, "agent": say})
         return None, say
 
-    def resolve(self, key, channel):
-        try:
-            if self.run.queue.status()["archive_status"] == "unavailable":
-                self.run.queue.flush()
-            choice = self.approval.tool(key)
-            self.run.decide(choice, channel=channel)
-        except Case14Error:
-            return "Please check the dashboard for the simulation and archive status. Goodbye."
-        finally:
-            self.run.client.flush()
-        return ("Understood. The simulated outage is complete. Goodbye." if choice == "proceed"
-                else "Understood. The simulated maintenance was postponed. Goodbye.")
-
-
 def start_case14_phone(run):
-    # The explicit handoff owns the consultation lock and has checked the public tunnel.
-    run.phone = Case14Phone(run)
-    run.phone.start()
+    if run.phone is None:
+        briefing = Case14Phone(run)
+        briefing.start()
+        run.phone = briefing
 
 
 def call_on_recommendation(run):
