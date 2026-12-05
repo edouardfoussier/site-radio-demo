@@ -115,6 +115,15 @@ button.primary {
 }
 button.primary:hover:not(:disabled) { background: #b4f5df; }
 button.primary:disabled { background: rgba(149, 236, 208, 0.25); color: rgba(235, 245, 243, 0.6); }
+#start-phone {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 640; padding: 5px 11px;
+  background: transparent; border: 1px solid #e0b25c; color: #f3d08a;
+}
+#start-phone[hidden] { display: none; }
+#start-phone svg { width: 13px; height: 13px; fill: currentColor; }
+#start-phone:hover:not(:disabled) { background: rgba(224, 178, 92, .16); }
+#start-phone:disabled { opacity: .45; }
+@media (max-width: 960px) { #start-phone span { display: none; } }
 
 .hud-toggles, .camera-buttons { display: inline-flex; gap: 4px; align-items: center; }
 .hud-toggles button { font-size: 12px; padding: 5px 9px; }

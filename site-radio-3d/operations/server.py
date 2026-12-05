@@ -352,6 +352,19 @@ def start_case14_phone(run):
     run.phone.start()
 
 
+def call_on_recommendation(run):
+    """A phone run dials the moment Mistral's recommendation exists, without waiting for the page to ask."""
+    try:
+        line = phone.settings()
+        if not line or not tunnel_connected(line["public_url"]):
+            return
+        with run.lock:
+            if run.phone is None and run.choice is None:
+                start_case14_phone(run)
+    except Exception:
+        pass  # the console still offers the call request
+
+
 class Session(PhoneApproval):
     def __init__(self,seed,incident,mode,stress=True,meter=(),disk_mode="off"):
         self.settings=dict(seed=seed,incident=incident,stress=stress,meter=meter,disk_mode=disk_mode)
@@ -585,6 +598,8 @@ class Handler(BaseHTTPRequestHandler):
                     action, data,
                     on_text=lambda text: emit({"type": "text", "text": text}),
                     on_assessment=lambda run: emit({"type": "assessment", "data": run}),
+                    on_recommended=(call_on_recommendation if action == "start" and data.get("mode") == "timestral"
+                                    and data.get("call") is True else None),
                 )
             else:
                 result = case14_live.handle(action, data)

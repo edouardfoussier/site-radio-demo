@@ -263,7 +263,7 @@ class Consultation:
         self.queue.events[event["run_id"]] = event
         self.queue.flush()
 
-    def start(self, on_text=None, on_assessment=None):
+    def start(self, on_text=None, on_assessment=None, on_recommended=None):
         request = {"line_id": self.line_id, "mode": self.mode, "live_run_id": self.id}
         with self.client.start_as_current_observation(name="case14-live-maintenance", as_type="agent",
                                                       input=request) as root:
@@ -288,6 +288,8 @@ class Consultation:
                     raise
                 raise Case14Error(502, "Grid2Op or the forecast service could not assess the outage.", stage="forecast") from exc
             self.chat.append({"role": "assistant", "content": text})
+            if on_recommended is not None:
+                on_recommended(self)  # before archiving: a phone run dials the moment the advice exists
             root.update(output={"recommendation": self.recommendation, "human_decision": "pending"})
             self.archive("start", {"assessment": self.assessment, "simulation": archive, "recommendation": self.recommendation,
                                    "chat": self.chat.copy(), "usage": usage, "status": "pending"})
@@ -374,7 +376,7 @@ def find_run(run_id):
         return RUNS.get(run_id)
 
 
-def handle(action, data, on_text=None, on_assessment=None):
+def handle(action, data, on_text=None, on_assessment=None, on_recommended=None):
     if not isinstance(data, dict):
         raise Case14Error(400, "Invalid JSON request.")
     if action == "start":
@@ -384,7 +386,7 @@ def handle(action, data, on_text=None, on_assessment=None):
         client, store = configured_services(mode)
         run = Consultation(line_id, mode, client, store)
         try:
-            run.start(on_text, on_assessment)
+            run.start(on_text, on_assessment, on_recommended)
         except Case14Error as exc:
             if run.assessment is not None or run.queue.events:
                 exc.partial = {**run.view(), "session_active": bool(run.queue.events)}

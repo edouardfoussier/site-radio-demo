@@ -667,6 +667,7 @@ function render() {
   const inCall = activePhoneStates.has(run?.phone?.status);
   el("live-line").disabled = locked || starting || inCall;
   el("start-live").disabled = starting || locked || inCall;
+  el("start-phone").disabled = starting || locked || inCall;
   const retryLabel = errors.size === 1
     ? "Retry " + (errors.has("timestral") ? "Timestral" : "persistence")
     : "Retry comparison";
@@ -715,7 +716,23 @@ function resetSelection() {
   actionFailed = false;
 }
 
-async function startComparison() {
+async function startWithCall() {
+  if (busy || archiveBusy || loading.size || activePhoneStates.has(currentRun()?.phone?.status)) return;
+  // The server dials when the recommendation arrives; the page only joins the call it placed.
+  contactMode = "go";
+  setChatVisible(true);
+  const started = startComparison(true);
+  // Hold the manual request while the run is assessed, so one consultation gets one call.
+  const waiting = callHandoff = {state: "sending", message: "The operator is called as soon as the recommendation is ready."};
+  showContactMode();
+  await started;
+  if (callHandoff !== waiting) return;
+  callHandoff = null;
+  if (contactMode === "go" && activeCallRunId()) requestOperatorCall();
+  else showContactMode();
+}
+
+async function startComparison(withCall = false) {
   if (busy || archiveBusy || loading.size || activePhoneStates.has(currentRun()?.phone?.status)) return;
   const retry = errors.size > 0;
   const targets = retry ? [...errors.keys()] : modes;
@@ -730,7 +747,7 @@ async function startComparison() {
   await Promise.all(targets.map(async (name) => {
     try {
       const matches = (run) => run?.line_id === lineId && run.mode === name && Boolean(run.id);
-      const run = await request("start", {line_id: lineId, mode: name}, (event) => {
+      const run = await request("start", {line_id: lineId, mode: name, ...(withCall && name === "timestral" ? {call: true} : {})}, (event) => {
         if (version !== selection) return;
         if (event.type === "assessment" && matches(event.data) && usableAssessment(event.data)) {
           results.set(name, event.data);
@@ -826,6 +843,10 @@ el("retry-archive").addEventListener("click", retryArchives);
 el("contact-desk").addEventListener("click", () => chooseContactMode("desk"));
 el("contact-go").addEventListener("click", () => chooseContactMode("go"));
 el("retry-call").addEventListener("click", requestOperatorCall);
+el("start-phone").addEventListener("click", startWithCall);
+fetch("/config", {cache: "no-store"}).then((reply) => reply.json()).then((config) => {
+  el("start-phone").hidden = !config.phone;
+}).catch(() => {});
 el("question-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const message = el("operator-question").value.trim();
