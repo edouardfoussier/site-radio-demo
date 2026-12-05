@@ -362,7 +362,7 @@ function showMap(run, state, schematicOnly = false) {
       requestLine: line(),
       hour: mapHour,
       previewOpenLine: preview ? line() : null,
-      previewCaption: preview ? `Preview · ${clock(mapHour)} · L${line()} open\n${previewPeak}` : "",
+      previewCaption: preview ? `Preview · L${line()} open · ${clock(mapHour)} · ${previewPeak}` : "",
       focusedLine,
       highlightLine: hasLine ? highlight : null,
       risk: alert && hasLine ? state : null,
