@@ -213,6 +213,7 @@ async function requestOperatorCall() {
 function chooseContactMode(mode) {
   const changed = mode !== contactMode;
   contactMode = mode;
+  delete document.body.dataset.phoneRun;
   setChatVisible(true);
   if (changed && mode === "go") {
     const samePendingCall = callHandoff?.state === "requested" && callHandoff.payload.run_id && callHandoff.payload.run_id === activeCallRunId();
@@ -720,6 +721,7 @@ async function startWithCall() {
   if (busy || archiveBusy || loading.size || activePhoneStates.has(currentRun()?.phone?.status)) return;
   // The server dials when the recommendation arrives; the page only joins the call it placed.
   contactMode = "go";
+  document.body.dataset.phoneRun = "";
   setChatVisible(true);
   const started = startComparison(true);
   // Hold the manual request while the run is assessed, so one consultation gets one call.
@@ -837,6 +839,7 @@ el("live-line").addEventListener("change", () => {
 });
 el("start-form").addEventListener("submit", (event) => {
   event.preventDefault();
+  if (!busy && !archiveBusy && !loading.size) delete document.body.dataset.phoneRun;
   startComparison();
 });
 el("retry-archive").addEventListener("click", retryArchives);

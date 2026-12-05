@@ -296,7 +296,8 @@ button.primary:disabled { background: rgba(149, 236, 208, 0.25); color: rgba(235
 .trace-link:hover { text-decoration: underline; }
 .chat-hud #live-trace:not([hidden]) + .icon-close { margin-left: 4px; }
 
-.live-grid[data-contact-mode="go"] :is(#chat-feed, #question-form, #operator-zone, #live-outcome, #live-trace, .chat-hud .model-name) { display: none; }
+/* A phone run keeps the advisor's answer and the desk controls next to the call. */
+.live-grid[data-contact-mode="go"]:not([data-phone-run]) :is(#chat-feed, #question-form, #operator-zone, #live-outcome, #live-trace, .chat-hud .model-name) { display: none; }
 #call-panel { margin: auto 0; padding: 14px; }
 #call-panel h2 { font-size: 16px; }
 #call-status { color: var(--muted); margin-top: 6px; }
