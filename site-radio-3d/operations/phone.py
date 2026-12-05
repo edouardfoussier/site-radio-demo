@@ -70,12 +70,11 @@ def _listen(lines: list[str], options: list[dict], action_url: str, record: bool
         )
     hints = ", ".join(WORDS[o["key"]][1] for o in options if o["key"] in WORDS)
     hints = ", ".join(filter(None, [hints, "yes, no, approve, go ahead, repeat", *(o["label"] for o in options)]))
+    # Listen only once the agent has finished: a Gather around the speech takes line echo as an answer.
     return (
-        head
+        head + "".join(lines)
         + f'<Gather input="dtmf speech" numDigits="1" timeout="8" speechTimeout="auto" speechModel="phone_call" {VOICE} '
-        f'action={quoteattr(action_url)} method="POST" hints={quoteattr(hints)}>'
-        + "".join(lines)
-        + "</Gather>" + silence
+        f'action={quoteattr(action_url)} method="POST" hints={quoteattr(hints)}></Gather>' + silence
     )
 
 
@@ -121,6 +120,21 @@ def notice_url(briefing: str, options: list[dict]) -> str:
 def message_twiml(text: str, play: str | None = None) -> str:
     line = _play(play) if play else _say(text)
     return f'<?xml version="1.0" encoding="UTF-8"?><Response>{line}<Hangup/></Response>'
+
+
+def hold_twiml(text: str, next_url: str, play: str | None = None) -> str:
+    """Acknowledge at once, then fetch the real reply: Twilio drops a call whose webhook takes 15 seconds."""
+    line = (_play(play) if play else _say(text)) if text else '<Pause length="1"/>'
+    return (f'<?xml version="1.0" encoding="UTF-8"?><Response>{line}'
+            f'<Redirect method="POST">{escape(next_url)}</Redirect></Response>')
+
+
+def confidence(form: dict) -> float:
+    """Twilio's confidence in its transcription, 1.0 when it gives none (keypad, recordings)."""
+    try:
+        return float(form.get("Confidence") or 1.0)
+    except ValueError:
+        return 1.0
 
 
 def fetch_recording(url: str) -> bytes:

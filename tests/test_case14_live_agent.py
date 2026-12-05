@@ -142,7 +142,13 @@ def test_case14_timestral_calls_the_operator_and_consumes_one_phone_decision(app
             headers = {"X-Twilio-Signature": signature} if signature is not None else {}
             req = Request(base + path, urlencode(payload).encode(), headers)
             with urlopen(req, timeout=5) as response:
-                return response.read().decode()
+                body = response.read().decode()
+            if "<Redirect" in body:
+                # Twilio follows the hold message to the reply prepared in the background.
+                target = urlsplit(body.split('<Redirect method="POST">')[1].split("<")[0].replace("&amp;", "&"))
+                keep = {k: v for k, v in payload.items() if k in ("AccountSid", "CallSid")}
+                return callback(f"{target.path}?{target.query}", keep, signature)
+            return body
 
         try:
             baseline = post("start", {"line_id": 19, "mode": "persistence"})

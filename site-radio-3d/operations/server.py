@@ -20,7 +20,7 @@ import approvals
 import phone
 import voice
 from case14 import Case14Error, read_runs
-from case14_contact import HEALTH, OperatorCallHandoff
+from case14_contact import HEALTH, OperatorCallHandoff, tunnel_connected
 from supervisor import Supervisor, Conflict
 from rover import Rover
 from engine import advance, execute, new_world, observe, options, triggers
@@ -98,6 +98,11 @@ CALL_ENDED = {"completed","busy","no-answer","failed","canceled"}
 CALL_STATES = CALL_ENDED | {"queued","initiated","ringing","in-progress"}
 POLL_SECONDS = 2
 AUDIO = OrderedDict()  # unguessable id -> MP3 the agent speaks on a call
+PHRASES = {}  # fixed sentence -> its audio URL, synthesized once
+STOCK = {}  # unguessable id -> MP3 of a fixed sentence, kept for every call
+TURNS = OrderedDict()  # unguessable id -> the reply being prepared for one operator turn
+HOLD = "One moment."
+UNCLEAR = "Sorry, I did not catch that. Please say it again, or use your keypad."
 
 def spoken(base,text,timeout=8):
     """A public URL of `text` in the agent's Voxtral voice, or None to let Twilio's voice read it."""
@@ -138,6 +143,38 @@ def live_agent():
     return ActionAgent(MODEL)
 
 
+def phrase(base,text):
+    """A fixed sentence in the agent's voice, synthesized the first time it is needed."""
+    if text not in PHRASES and base and voice.available():
+        try: audio=voice.speak(text)
+        except voice.VoiceError: return None
+        name=secrets.token_urlsafe(24)
+        with LOCK: STOCK[name]=audio; PHRASES[text]=f"{base}/phone/audio/{name}.mp3"
+    return PHRASES.get(text)
+
+
+def take_turn(session,token,form,base,here,turn):
+    """Work out the reply to what the operator said or pressed, away from Twilio's 15-second webhook limit."""
+    try:
+        with session.lock:
+            a=session.approval
+            if not a or a.token!=token: return
+            mine=bool(a.call.get("audio"))  # keep the Voxtral voice for the whole call
+            record=mine and voice.listens()
+            choice,say=session.hear(a,form)
+            if choice:
+                done=session.resolve(choice,"phone")
+                turn["twiml"]=phone.message_twiml(done,play=spoken(base,done) if mine else None)
+            elif say:
+                turn["twiml"]=phone.reply_twiml(say,a.options,here,play=spoken(base,say) if mine else None,record=record)
+            else:
+                turn["twiml"]=phone.prompt_twiml(session.phone_briefing(a),a.options,here,play=a.call.get("audio"),record=record)
+    except Exception:
+        turn["twiml"]=phone.message_twiml("Something went wrong on my side. Please decide on the dashboard. Goodbye.")
+    finally:
+        turn["done"].set()
+
+
 class PhoneApproval:
     def phone_briefing(self, approval):
         return approvals.briefing(approval)
@@ -152,11 +189,21 @@ class PhoneApproval:
             threading.Thread(target=self.ring, args=(approval, line["public_url"]), daemon=True).start()
 
     def ring(self, approval, base):
+        briefing = self.phone_briefing(approval)
+
+        def prepare():
+            try:
+                approval.call["audio"] = spoken(base, " ".join(phone.script(briefing, approval.options)), 45)
+                if approval.call["audio"]:
+                    for text in (HOLD, UNCLEAR):
+                        phrase(base, text)
+            finally:
+                approval.call["ready"].set()
+
         try:
-            briefing = self.phone_briefing(approval)
-            approval.call["audio"] = spoken(base, " ".join(phone.script(briefing, approval.options)), 45)
-            if self.approval is not approval:
-                return
+            # Dial at once and synthesize the briefing while the phone rings; the prompt waits for it.
+            approval.call["ready"] = threading.Event()
+            threading.Thread(target=prepare, daemon=True).start()
             url = (f"{base}/phone/prompt?approval={approval.token}" if base
                    else phone.notice_url(briefing, approval.options))
             approval.call["sid"] = phone.place_call(url)
@@ -585,7 +632,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send({"error": str(exc)}, exc.status)
         if self.path=="/config": return self.send({"mistral":mistral_available(),"model":MODEL,"phone":phone.configured()})
         if self.path.startswith("/phone/audio/"):
-            with LOCK: audio=AUDIO.get(self.path[13:].removesuffix(".mp3"))
+            with LOCK:
+                name=self.path[13:].removesuffix(".mp3")
+                audio=AUDIO.get(name) or STOCK.get(name)
             return self.send(audio,kind="audio/mpeg") if audio else self.send({},404)
         if self.path not in STATIC_FILES: return self.send({},404)
         path, kind = STATIC_FILES[self.path]
@@ -611,8 +660,24 @@ class Handler(BaseHTTPRequestHandler):
                                          signed=signature is not None)
             return self.send(reply.encode(), kind="text/xml; charset=utf-8")
         token=params.get("approval",[""])[0]
+        base=line["public_url"]
+        closed=phone.message_twiml("This request is already closed. Goodbye.")
+        if path=="/phone/result":
+            # The reply to an operator turn, prepared in the background since /phone/answer.
+            name=params.get("turn",[""])[0]
+            with LOCK: turn=TURNS.get(name)
+            tries=int(params["n"][0]) if params.get("n",[""])[0].isdigit() else 0
+            if turn is None: reply=closed
+            elif turn["done"].wait(10): reply=turn["twiml"]
+            elif tries<2: reply=phone.hold_twiml("",f"{base}/phone/result?turn={name}&n={tries+1}")
+            else: reply=phone.message_twiml("I could not prepare an answer in time. Please decide on the dashboard. Goodbye.")
+            return self.send(reply.encode(),kind="text/xml; charset=utf-8")
         with LOCK: session=PENDING.get(token)
-        reply=phone.message_twiml("This request is already closed. Goodbye.")
+        reply=closed
+        if session and path=="/phone/prompt":
+            # The operator picked up: give the voice a few more seconds before falling back to Twilio's.
+            waiting=session.approval
+            if waiting and waiting.token==token and waiting.call.get("ready"): waiting.call["ready"].wait(9)
         if session:
             with session.lock:
                 a=session.approval
@@ -625,16 +690,20 @@ class Handler(BaseHTTPRequestHandler):
                 if a and a.token==token and path=="/phone/prompt":
                     reply=phone.prompt_twiml(session.phone_briefing(a),a.options,f"{line['public_url']}/phone/answer?approval={token}",play=a.call.get("audio"),record=bool(a.call.get("audio")) and voice.listens())
                 elif a and a.token==token:
-                    here=line["public_url"]+self.path
-                    choice,say=session.hear(a,form)
-                    base=line["public_url"]
+                    here=base+self.path
                     mine=bool(a.call.get("audio"))  # keep the Voxtral voice for the whole call
-                    record=mine and voice.listens()
-                    if choice:
-                        done=session.resolve(choice,"phone")
-                        reply=phone.message_twiml(done,play=spoken(base,done) if mine else None)
-                    elif say: reply=phone.reply_twiml(say,a.options,here,play=spoken(base,say) if mine else None,record=record)
-                    else: reply=phone.prompt_twiml(session.phone_briefing(a),a.options,here,play=a.call.get("audio"),record=record)
+                    if phone.confidence(form)<.5 and not form.get("Digits"):
+                        # A doubtful transcription must not decide anything: ask again.
+                        reply=phone.reply_twiml(UNCLEAR,a.options,here,play=phrase(base,UNCLEAR) if mine else None,record=mine and voice.listens())
+                    else:
+                        # Acknowledge at once; the model and the voice answer through /phone/result.
+                        name=secrets.token_urlsafe(16)
+                        turn=dict(done=threading.Event(),twiml=closed)
+                        with LOCK:
+                            TURNS[name]=turn
+                            if len(TURNS)>64: TURNS.popitem(last=False)
+                        threading.Thread(target=take_turn,args=(session,token,form,base,here,turn),daemon=True).start()
+                        reply=phone.hold_twiml(HOLD,f"{base}/phone/result?turn={name}",play=phrase(base,HOLD) if mine else None)
         self.send(reply.encode(),kind="text/xml; charset=utf-8")
 
     def local_console(self):
@@ -679,7 +748,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path,_,query=self.path.partition("?")
-        if path in {"/phone/answer","/phone/prompt"}: return self.phone_hook(path,query)
+        if path in {"/phone/answer","/phone/prompt","/phone/result"}: return self.phone_hook(path,query)
         # Only the local, same-origin console may create/change a simulation.
         if not self.local_console():
             return self.send({},403)

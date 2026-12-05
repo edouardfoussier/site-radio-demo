@@ -51,9 +51,11 @@ With the key and `SITE_RADIO_PUBLIC_URL`, the voice is Mistral's too: Voxtral sy
 
 Copy the settings from [`.env.example`](.env.example) into `site-radio-3d/operations/.env`. Fill in the Twilio account SID, auth token, voice-enabled sender number and operator's number. Use international format for both phone numbers, including the leading `+` and country code. Keep the auth token in the local `.env` and restart the console after changing the settings.
 
-Twilio must reach the server to read the script and deliver the answer. Open a tunnel to the local port, for example `ngrok http 8765`, and copy its HTTPS address into `SITE_RADIO_PUBLIC_URL`. The tunnel serves `/phone/prompt`, `/phone/answer` and `/phone/audio/…` for calls, plus the read-only `/phone/health` check. Webhooks need a valid Twilio signature; a trial account sends them unsigned, and they are then admitted on the account id plus the unguessable request token in the URL. While the tunnel is open, the dashboard's static pages are readable from the internet.
+Twilio must reach the server to read the script and deliver the answer. Open a tunnel to the local port, for example `ngrok http 8765`, and copy its HTTPS address into `SITE_RADIO_PUBLIC_URL`. The tunnel serves `/phone/prompt`, `/phone/answer`, `/phone/result` and `/phone/audio/…` for calls, plus the read-only `/phone/health` check. Webhooks need a valid Twilio signature; a trial account sends them unsigned, and they are then admitted on the account id plus the unguessable request token in the URL. While the tunnel is open, the dashboard's static pages are readable from the internet.
 
 Without `SITE_RADIO_PUBLIC_URL` the call still happens: the agent reads its briefing and the options in Twilio's voice, then sends the operator to the dashboard. The script then travels through `twimlets.com`, a Twilio service, in the call URL.
+
+On a call the agent speaks first and listens afterwards, so its own voice is never transcribed as an answer. Each operator turn is acknowledged at once ("One moment.") and the reply is fetched through `/phone/result`, because Twilio drops a call whose webhook takes 15 seconds; a transcription Twilio is unsure of is asked again instead of acted on. The server dials before the briefing audio is ready and synthesizes it while the phone rings.
 
 The server sends Twilio only `To`, `From` and `Url`, the parameters a trial account accepts, and follows the call by polling the API. A trial account can only call verified numbers.
 
