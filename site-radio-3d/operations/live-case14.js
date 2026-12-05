@@ -324,6 +324,9 @@ function showMap(run, state, schematicOnly = false) {
   const preview = activePreview(run);
   const a = preview ? {...preview, loading_limit_pct: run.assessment.loading_limit_pct} : run?.assessment;
   const mapHour = preview?.hour ?? hour();
+  const previewPeak = preview && (Number.isFinite(preview.stressed_peak_pct)
+    ? `Prudent grid peak ${formatPeak(preview.stressed_peak_pct)}`
+    : `Median grid peak ${formatPeak(preview.peak_pct)}`);
   const focusedLine = !preview && previewKey(run) ? null : run?.phone?.focused_line;
   if (preview) state = {go: "safe", caution: "caution", no_go: "danger"}[preview.verdict];
   const affected = exposedLine(a);
@@ -350,6 +353,7 @@ function showMap(run, state, schematicOnly = false) {
     if (hasLine) el("key-critical").textContent = label + " · line " + highlight;
 
     const description = `Case14 grid. ${requestLabel} on line ${line()}${preview ? " at " + clock(mapHour) : ""}.` +
+      (previewPeak ? ` ${previewPeak}.` : "") +
       (hasLine ? ` ${label} on line ${highlight}.` : "");
     el("grid-description").textContent = description;
     el("grid-scene3d").setAttribute("aria-label", "3D grid view. " + description);
@@ -358,6 +362,7 @@ function showMap(run, state, schematicOnly = false) {
       requestLine: line(),
       hour: mapHour,
       previewOpenLine: preview ? line() : null,
+      previewCaption: preview ? `Preview · L${line()} open · ${clock(mapHour)} · ${previewPeak}` : "",
       focusedLine,
       highlightLine: hasLine ? highlight : null,
       risk: alert && hasLine ? state : null,

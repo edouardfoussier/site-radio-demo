@@ -592,9 +592,10 @@ window.Case14Scene = (() => {
         elem.dataset.lineId=String(id);
         elem.dataset.role=role;
         elem.style.backgroundColor=previewOpen ? "#64f59d" : circuit.material.color.getStyle();
+        elem.style.whiteSpace = previewOpen ? "pre" : "nowrap";
         const value=isPeak && Number.isFinite(view.peakPct) ? " · "+view.peakPct.toLocaleString("en-US",{maximumFractionDigits:1})+"%" : "";
-        elem.textContent=(previewOpen ? "Preview · " : focused ? "Voice focus · " : "")
-          +"L"+id+(role==="disconnected" ? " · open" : value);
+        elem.textContent = previewOpen ? view.previewCaption
+          : (focused ? "Voice focus · " : "") + "L" + id + (role === "disconnected" ? " · open" : value);
         pinAnchors.set(elem,circuit.anchor);
       }
       container.dataset.focusedLine = view.focusedLine ?? "";
