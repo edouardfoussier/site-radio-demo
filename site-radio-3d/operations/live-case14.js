@@ -170,7 +170,8 @@ function showContactMode() {
   el("agent-title").textContent = phone ? "Operator call" : "Operator chat";
   el("toggle-chat").textContent = phone ? "Call" : "Chat";
   el("close-chat").setAttribute("aria-label", phone ? "Minimize call panel" : "Minimize chat");
-  el("call-panel").hidden = !phone;
+  // A phone run calls on its own: the panel only appears if that call could not be requested.
+  el("call-panel").hidden = !phone || ("phoneRun" in document.body.dataset && callHandoff?.state !== "failed");
   el("call-status").textContent = callHandoff?.message || `Ready to request a call about line ${line()}.`;
   el("retry-call").hidden = !phone || (callHandoff !== null && callHandoff.state !== "failed");
   el("retry-call").textContent = callHandoff ? "Retry call request" : "Request call";
